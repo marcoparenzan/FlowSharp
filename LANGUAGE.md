@@ -117,9 +117,31 @@ edges:
 
 In 20 s of simulated time this loop settles within 2% of the setpoint; the same flow runs on the real clock unchanged.
 
+### Time participation (implemented)
+
+A time-driven component takes part in time events or not. Three values: `inherit`, `enable`, `disable` (`TimeParticipation`).
+
+```yaml
+schema: 2
+time: disable                                   # flow level
+include:
+  - { file: parts/plant.yaml, as: plant, time: enable }   # subgraph (include entry)
+nodes:
+  - { id: pid, type: pid, inputs: [setpoint, measure], periodMs: 100, time: enable }   # component
+```
+
+- **Where it is set**: session (`FlowSessionOptions.Time`), flow (top-level `time:` of the file), include entry (`time:`), component (`time:`), and at runtime per component (`SetTimeParticipation`). Fragments may also have their own top-level `time:`.
+- **Resolution**, most specific explicit value wins: runtime override > component > include entry (nearest first, the entry's value reaches nested includes) > fragment top-level > flow top-level > session default > **enable**. `inherit` (or no value) defers to the next level. The loader resolves the file part into `NodeDefinition.Time`; the runtime adds the session default and the override.
+- **Disabled** means only that the component's time activations are suspended: due activations are skipped (not run, not queued, not counted in `Sequence`), the state is untouched, data messages are still received and latched. It is not suspending the component as a whole, and it is not pausing the session clock (logical time keeps moving). It applies to time-driven components only; changing the participation of an event-driven or unknown node is refused. A change applies from the next logical instant.
+- **Re-enable**: no catch-up and no replay. A periodic component runs at its next instant on its **original grid** (so components with the same period stay aligned). That activation has `TimeEvent.Resumed = true`, and its `Interval` is the real logical time since the component's previous activation, **including the disabled time** (a component that integrates over dt can decide what to do with a long gap). Latched inputs from the disabled period are seen. A component driven only by one-shot requests (`NextIn`) loses its pending request while disabled; on re-enable it is activated once at the current instant (also `Resumed`) so that it can re-arm itself.
+- **Contrast with the session pause**: pausing the clock freezes logical time, so the pause is *not* in the `Interval` and `Resumed` stays false; disabling a component lets logical time run, so the gap *is* in the `Interval` and `Resumed` is true.
+- The real-clock loop now stays alive when nothing is scheduled (until stop) and is woken when something is scheduled, so a re-enabled component is picked up.
+
 ### Still open
 
-- Time participation policy (inherit/enable/disable per session, subgraph, component). Session-level pause/resume of the clock is done (section 1).
+- Subgraph participation changed at runtime (only components can be toggled at runtime; subgraphs are set in the YAML, flow or session).
+- A recovery policy for disabled periods (replaying missed activations) and per-component choice of "keep grid" versus "restart period at re-enable". Only the no-recovery, grid-keeping policy exists.
+- Disabling event-driven nodes (scripts, connectors) and `inject.intervalMs`, which still uses the machine timer.
 - Scripts as time-driven components (QBSharp, PySharp, MatSharp): the engines need a step entry point with state, inputs and logical time.
 - Edges with time behaviour (delay, buffer).
 - `inject.intervalMs` still uses the machine clock (`Task.Delay`), so it does not follow the simulated clock; `inject.once` now fires during start, before the first instant.

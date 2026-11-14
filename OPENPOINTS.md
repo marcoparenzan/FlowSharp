@@ -1,5 +1,12 @@
 # Open points
 
+## Language engine step 4: time participation (2026-11-14)
+
+- **Second intermittent timeout in a full run under load:** `TransportIntegrationTests.Tls_custom_ca_pfx_client_and_missing_client_rejection(protocol: "3.1.1")` (6 s) in the Debug run, while another process kept the CPU at ~82-87% (FlowSharp.Tests took 2 m 40 s instead of ~25 s). Like the one recorded below, it uses only the MQTTnet transport and never `FlowRuntime`. Isolated it passes 6/6 but takes 4-5 s instead of under 1 s (certificate/TLS setup is CPU-bound), so it sits close to its deadline; the full MQTT suite passed 221/221 twice under the same load. Consistent with a fixed-deadline test starved of CPU; not investigated further. The suite should be run on an idle machine for closure evidence.
+- Only components can be toggled at runtime; subgraph/flow/session values are fixed at load or session creation.
+- Only one recovery policy: skip and keep the original grid. No replay of missed activations, no "restart the period at re-enable" option.
+- Time participation does not apply to event-driven nodes or to `inject.intervalMs`.
+
 ## Language engine step 3: sessions (2026-11-14)
 
 - **Intermittent test failure observed once:** `TransportIntegrationTests.Failed_subscriber_no_ack_disconnects_and_observer_exceptions_are_isolated(protocol: "5")` timed out (5 s) in a full Release run while the machine was loaded (the Debug suite of the same run took 1 m 17 s instead of ~25 s). The test uses only the MQTTnet transport and an in-process broker, never `FlowRuntime`. Not reproduced in 8 isolated runs and 4 full MQTT suite runs. Root cause not investigated; it looks like a timing wait under load, like the OPC UA flake noted above.

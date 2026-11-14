@@ -19,6 +19,8 @@ public sealed record FlowSessionOptions
     public int MaxHops { get; init; } = 128;
     /// <summary>The session clock. Null is a real clock.</summary>
     public FlowClock? Clock { get; init; }
+    /// <summary>Session-level default time participation, used when neither the component, an include nor the flow says otherwise. Inherit means Enable.</summary>
+    public TimeParticipation Time { get; init; } = TimeParticipation.Inherit;
 }
 
 /// <summary>
@@ -39,7 +41,7 @@ public sealed class FlowSessionManager(IScriptEngine engine, ILoggerFactory logs
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(flow);
         options ??= new();
-        var session = new FlowRuntime(flow, engine, logs, options.StateRoot, options.NodeFactory, options.MaxHops, options.Clock);
+        var session = new FlowRuntime(flow, engine, logs, options.StateRoot, options.NodeFactory, options.MaxHops, options.Clock, options.Time);
         if (!_sessions.TryAdd(id, session))
         {
             // Never started, nothing to stop: release synchronously-created resources.

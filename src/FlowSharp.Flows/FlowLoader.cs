@@ -23,13 +23,13 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
     };
     private static readonly HashSet<string> ConnectionTypes = new(StringComparer.Ordinal)
     { "mqtt", "amqp", "opcua", "opc-ua", "eventhub", "event-hub", "http", "folder", "websocket", "tcp", "udp" };
-    private static readonly string[] NodeKeys = ["id", "type", "name", "label", "valueFrom", "description", "glob", "roots", "settings", "connection", "topic", "decode", "encode", "qos", "retain", "intervalMs", "publishingIntervalMs", "samplingIntervalMs", "queueSize", "discardOldest", "payload", "properties", "nodeId", "objectId", "methodId", "arguments", "dataType", "valueProperty", "attributeId", "method", "url", "path", "headers", "queue", "exchange", "routingKey", "consumerGroup", "eventHub", "partitionId", "mode", "rules", "property", "value", "delayMs", "scope", "active", "repeat", "once", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params", "route", "maxBodyBytes", "timeoutMs", "maxConcurrency", "statusCode", "contentType", "followRedirects", "maxRedirects", "tls", "root", "pathProperty", "maxBytes", "overwrite", "destination", "destinationProperty", "destinationRoot", "recursive", "debounceMs", "stableMs", "pollMs", "rescanMs", "eventCapacity", "periodMs", "tauMs", "kp", "ki", "kd", "gain", "initial"];
+    private static readonly string[] NodeKeys = ["id", "type", "name", "label", "valueFrom", "description", "glob", "roots", "settings", "connection", "topic", "decode", "encode", "qos", "retain", "intervalMs", "publishingIntervalMs", "samplingIntervalMs", "queueSize", "discardOldest", "payload", "properties", "nodeId", "objectId", "methodId", "arguments", "dataType", "valueProperty", "attributeId", "method", "url", "path", "headers", "queue", "exchange", "routingKey", "consumerGroup", "eventHub", "partitionId", "mode", "rules", "property", "value", "delayMs", "scope", "active", "repeat", "once", "time", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params", "route", "maxBodyBytes", "timeoutMs", "maxConcurrency", "statusCode", "contentType", "followRedirects", "maxRedirects", "tls", "root", "pathProperty", "maxBytes", "overwrite", "destination", "destinationProperty", "destinationRoot", "recursive", "debounceMs", "stableMs", "pollMs", "rescanMs", "eventCapacity", "periodMs", "tauMs", "kp", "ki", "kd", "gain", "initial"];
     private static readonly HashSet<string> Structural = new(StringComparer.Ordinal)
-    { "id", "type", "settings", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params" };
+    { "id", "type", "settings", "time", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params" };
 
     private sealed record Value(YamlFile File, YamlNode Node);
-    private sealed record Include(Fragment Fragment, string Namespace, Dictionary<string, Value> Overrides);
-    private sealed record Fragment(YamlFile File, Dictionary<string, Value> Own, List<Include> Includes, int Schema);
+    private sealed record Include(Fragment Fragment, string Namespace, Dictionary<string, Value> Overrides, TimeParticipation Time);
+    private sealed record Fragment(YamlFile File, Dictionary<string, Value> Own, List<Include> Includes, int Schema, TimeParticipation Time);
     private sealed record PendingNode(NodeDefinition Node, Value? Connection, List<List<Value>> Targets);
     private sealed record PendingEdge(string Id, string FromNode, string? FromPort, string ToNode, string? ToPort, string Type, JsonObject Settings, Value Source, Value FromValue, Value ToValue);
 
@@ -45,7 +45,7 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
         var files = new List<string>();
         var defaults = Defaults(fragment);
         var rootParameters = await ResolveParametersAsync(defaults, ct);
-        await MergeAsync(fragment, "", new Dictionary<string, Value>(StringComparer.Ordinal), nodes, edges, connections, files, ct);
+        await MergeAsync(fragment, "", new Dictionary<string, Value>(StringComparer.Ordinal), nodes, edges, connections, files, ct, TimeParticipation.Inherit, TimeParticipation.Inherit);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var n in nodes)
             if (!ids.Add(n.Node.Id)) throw new FlowDiagnosticException(n.Node.Source, "COLLISION", "Duplicate node id.");
@@ -98,7 +98,7 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
         try
         {
             var f = Parse(path, await ConfinedFiles.ReadAsync(path, from, ct));
-            Keys(f, f.Root, "schema", "name", "description", "include", "params", "connections", "nodes", "edges", "ui");
+            Keys(f, f.Root, "schema", "name", "description", "include", "params", "connections", "nodes", "edges", "ui", "time");
             var schemaNode = Field(f.Root, "schema");
             if (depth == 0 && schemaNode is null) throw f.Error(f.Root, "SCHEMA", "Expected schema 1 or 2.");
             var schemaText = schemaNode is null ? null : String(f, schemaNode);
@@ -109,17 +109,19 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
             if (schema == 1 && Field(f.Root, "edges") is { } legacyEdges) throw f.Error(legacyEdges, "SCHEMA", "Explicit edges require schema 2.");
             if (Field(f.Root, "name") is { } name) _ = String(f, name);
             if (Field(f.Root, "ui") is { } ui) _ = Map(f, ui);
-            var result = new Fragment(f, Params(f, Field(f.Root, "params")), [], schema);
+            var result = new Fragment(f, Params(f, Field(f.Root, "params")), [], schema, Field(f.Root, "time") is { } rootTime ? TimeValue(f, rootTime) : TimeParticipation.Inherit);
             if (Field(f.Root, "include") is { } includes)
                 foreach (var entry in Sequence(f, includes))
                 {
                     var overrides = new Dictionary<string, Value>(StringComparer.Ordinal);
                     string relative, ns = "";
+                    var entryTime = TimeParticipation.Inherit;
                     if (entry is YamlScalarNode) relative = String(f, entry);
                     else
                     {
-                        var map = Map(f, entry); Keys(f, map, "file", "as", "params");
+                        var map = Map(f, entry); Keys(f, map, "file", "as", "params", "time");
                         relative = Required(f, map, "file");
+                        if (Field(map, "time") is { } includeTime) entryTime = TimeValue(f, includeTime);
                         if (Field(map, "as") is { } alias)
                         {
                             ns = String(f, alias);
@@ -129,12 +131,20 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
                     }
                     var childPath = flows.Resolve(relative, Path.GetDirectoryName(path), f.At(entry));
                     var child = await ReadAsync(childPath, depth + 1, active, f.At(entry), ct, schema);
-                    result.Includes.Add(new(child, ns, overrides));
+                    result.Includes.Add(new(child, ns, overrides, entryTime));
                 }
             return result;
         }
         finally { active.Remove(path); }
     }
+
+    private static TimeParticipation TimeValue(YamlFile f, YamlNode node) => String(f, node) switch
+    {
+        "inherit" => TimeParticipation.Inherit,
+        "enable" => TimeParticipation.Enable,
+        "disable" => TimeParticipation.Disable,
+        _ => throw f.Error(node, "SCHEMA", "time must be inherit, enable or disable.")
+    };
 
     private static Dictionary<string, Value> Params(YamlFile f, YamlNode? n)
     {
@@ -154,9 +164,11 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
     }
     private async Task<JsonObject> ResolveParametersAsync(Dictionary<string, Value> scope, CancellationToken ct) => await new Resolver(secrets, scope, ct, environment, secretReader).ParametersAsync();
 
-    private async Task MergeAsync(Fragment fragment, string ns, Dictionary<string, Value> inherited, List<PendingNode> nodes, List<PendingEdge> edges, Dictionary<string, ConnectionDefinition> connections, List<string> files, CancellationToken ct, Dictionary<string, string>? ancestorNodes = null, Dictionary<string, string>? ancestorConnections = null)
+    private async Task MergeAsync(Fragment fragment, string ns, Dictionary<string, Value> inherited, List<PendingNode> nodes, List<PendingEdge> edges, Dictionary<string, ConnectionDefinition> connections, List<string> files, CancellationToken ct, TimeParticipation entryTime, TimeParticipation parentTime, Dictionary<string, string>? ancestorNodes = null, Dictionary<string, string>? ancestorConnections = null)
     {
         var f = fragment.File;
+        // Time participation for this fragment's nodes: the include entry that brought it in, else its own top-level value, else the parent's.
+        var fragmentTime = entryTime != TimeParticipation.Inherit ? entryTime : fragment.Time != TimeParticipation.Inherit ? fragment.Time : parentTime;
         var nodeReferences = new Dictionary<string, string>(ancestorNodes ?? [], StringComparer.Ordinal);
         var connectionReferences = new Dictionary<string, string>(ancestorConnections ?? [], StringComparer.Ordinal);
         foreach (var symbol in Symbols(fragment, false)) nodeReferences[symbol] = Prefix(ns, symbol);
@@ -168,7 +180,7 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
         foreach (var i in fragment.Includes)
         {
             var childScope = new Dictionary<string, Value>(i.Overrides, StringComparer.Ordinal); Overlay(childScope, childInherited);
-            await MergeAsync(i.Fragment, Prefix(ns, i.Namespace), childScope, nodes, edges, connections, files, ct, nodeReferences, connectionReferences);
+            await MergeAsync(i.Fragment, Prefix(ns, i.Namespace), childScope, nodes, edges, connections, files, ct, i.Time, fragmentTime, nodeReferences, connectionReferences);
         }
         var resolver = new Resolver(secrets, scope, ct, environment, secretReader);
         if (Field(f.Root, "connections") is { } connectionNode)
@@ -288,6 +300,7 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
             nodes.Add(new(new NodeDefinition
             {
                 Id = Prefix(ns, localId), Type = type, Source = f.At(m), CodeSource = codeSource, Code = code,
+                Time = Field(m, "time") is { } nodeTime && TimeValue(f, nodeTime) is var explicitTime && explicitTime != TimeParticipation.Inherit ? explicitTime : fragmentTime,
                 Language = language, Outputs = outputs, OutputPorts = outputNames, InputPorts = inputNames, Wires = wires, Settings = settings,
                 Parameters = await nr.ParametersAsync(), Limits = limits, MailboxCapacity = capacity,
                 MailboxPolicy = policy == "block" ? MailboxPolicy.Block : MailboxPolicy.DropOldest

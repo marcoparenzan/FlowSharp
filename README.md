@@ -7,7 +7,7 @@
 
 # FlowSharp
 
-A .NET 11 graph programming language and embeddable runtime: stateful components (nodes and edges) with named ports, persisted as YAML, with QBSharp script nodes and MQTT, OPC UA, HTTP and Folder connectors. Schema 2 (named ports, explicit edges) is the current format; schema 1 (`wires`) still runs and `migrate` converts it. The language semantics, decisions and open points are in [LANGUAGE.md](LANGUAGE.md). Time is an event: messages carry a logical instant, time-driven components (built-in `pid`, `first-order`) run on a real or deterministic simulated session clock. A Blazor editor and PySharp/MatSharp engines are planned. MIT — Copyright (c) 2026 Marco Parenzan.
+A .NET 11 graph programming language and embeddable runtime: stateful components (nodes and edges) with named ports, persisted as YAML, with QBSharp script nodes and MQTT, OPC UA, HTTP and Folder connectors. Schema 2 (named ports, explicit edges) is the current format; schema 1 (`wires`) still runs and `migrate` converts it. The language semantics, decisions and open points are in [LANGUAGE.md](LANGUAGE.md). Time is an event: messages carry a logical instant, time-driven components (built-in `pid`, `first-order`) run on a real or deterministic simulated session clock, can be paused, and can opt in or out of time events per session, flow, include or component. A Blazor editor and PySharp/MatSharp engines are planned. MIT — Copyright (c) 2026 Marco Parenzan.
 
 ## Install and run
 

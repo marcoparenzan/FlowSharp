@@ -25,6 +25,8 @@ public sealed record NodeDefinition
     public string Language { get; init; } = "qbsharp";
     public ScriptLimits Limits { get; init; } = new();
     public int Outputs { get; init; } = 1;
+    /// <summary>Time participation resolved by the loader along node &gt; include entry &gt; flow (nearest explicit value). <see cref="TimeParticipation.Inherit"/> when none was given: the session default applies.</summary>
+    public TimeParticipation Time { get; init; } = TimeParticipation.Inherit;
     /// <summary>Named output ports, in port-index order. Null means the default names (<c>out</c>, or <c>out1</c>..<c>outN</c>).</summary>
     public IReadOnlyList<string>? OutputPorts { get; init; }
     /// <summary>Named data input ports. Null means one input called <c>in</c>. The time input is reserved and not listed here.</summary>

@@ -9,7 +9,18 @@ namespace FlowSharp.Core;
 /// <param name="Interval">Logical time since this component's previous activation; zero at its first activation.
 /// For a periodic component this is its period (after the first activation), whatever the rate of other components.</param>
 /// <param name="Sequence">0-based count of this component's activations.</param>
-public sealed record TimeEvent(DateTimeOffset Now, TimeSpan Interval, long Sequence);
+/// <param name="Resumed">True for the first activation after one or more activations were skipped because the component's time
+/// participation was disabled. <see cref="Interval"/> then includes the skipped time: it is the real logical time since the previous
+/// activation, so a component that integrates over dt can decide what to do with a long gap.</param>
+public sealed record TimeEvent(DateTimeOffset Now, TimeSpan Interval, long Sequence, bool Resumed = false);
+
+/// <summary>
+/// Whether a time-driven component takes part in time events. Configured per session, flow/subgraph and component; the most specific
+/// explicit value wins, <see cref="Inherit"/> defers to the next level, and the default is <see cref="Enable"/>.
+/// Disabling suspends only the component's time activations: data messages are still received and latched, and the component's state
+/// is untouched. It does not suspend the component as a whole and does not pause the session clock.
+/// </summary>
+public enum TimeParticipation { Inherit, Enable, Disable }
 
 /// <summary>What a step reads: all values are frozen at the instant, so the order in which components are computed does not matter.</summary>
 /// <param name="Time">The activation.</param>

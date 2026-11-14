@@ -15,6 +15,7 @@ public sealed class FlowRuntime : IAsyncDisposable
     private readonly Func<INodeContext, INode?>? _factory;
     private readonly int _maxHops;
     private readonly FlowClock _clock;
+    private readonly TimeParticipation _sessionTime;
     private readonly object _scheduleLock = new();
     private readonly PriorityQueue<string, (DateTimeOffset At, long Sequence)> _schedule = new();
     private readonly SemaphoreSlim _advanceGate = new(1, 1);
@@ -40,11 +41,13 @@ public sealed class FlowRuntime : IAsyncDisposable
     private bool _disposed;
 
     public FlowRuntime(FlowDefinition flow, IScriptEngine engine, ILoggerFactory loggerFactory,
-        string? stateRoot = null, Func<INodeContext, INode?>? overrideFactory = null, int maxHops = 128, FlowClock? clock = null)
+        string? stateRoot = null, Func<INodeContext, INode?>? overrideFactory = null, int maxHops = 128, FlowClock? clock = null,
+        TimeParticipation sessionTime = TimeParticipation.Inherit)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxHops, 1);
         _flow = flow; _engine = engine; _logs = loggerFactory; _stateRoot = stateRoot;
         _factory = overrideFactory; _maxHops = maxHops;
+        _sessionTime = sessionTime;
         _clock = clock ?? FlowClock.Real();
         _start = _now = _clock.FixedStart ?? _clock.Provider.GetUtcNow();
     }
@@ -194,9 +197,50 @@ public sealed class FlowRuntime : IAsyncDisposable
     // frozen values, (3) publish new states and reschedule, (4) send outputs stamped with the instant. Because (2) reads nothing
     // written in the same instant, the order in which components are computed cannot change the result.
 
-    private void Schedule(string nodeId, DateTimeOffset at)
+    private void Schedule(string nodeId, DateTimeOffset at, bool wake = false)
     {
         lock (_scheduleLock) _schedule.Enqueue(nodeId, (at, _scheduleSequence++));
+        if (wake) Wake();   // the real-time loop may be waiting for a later instant, or for any instant at all
+    }
+
+    /// <summary>The effective participation: runtime override, else the loader-resolved value (node, include, flow), else the session default, else enabled.</summary>
+    private bool IsTimeEnabled(Slot slot)
+    {
+        var value = slot.Step!.RuntimeOverride != TimeParticipation.Inherit ? slot.Step.RuntimeOverride
+            : slot.Definition.Time != TimeParticipation.Inherit ? slot.Definition.Time : _sessionTime;
+        return value != TimeParticipation.Disable;
+    }
+
+    /// <summary>The effective time participation of a time-driven component (see <see cref="SetTimeParticipation"/>).</summary>
+    public TimeParticipation GetTimeParticipation(string nodeId) => IsTimeEnabled(StepSlot(nodeId)) ? TimeParticipation.Enable : TimeParticipation.Disable;
+
+    /// <summary>
+    /// Sets a runtime override of one time-driven component's participation; <see cref="TimeParticipation.Inherit"/> removes the override.
+    /// It applies from the next logical instant. <b>Disabled</b>: its due activations are skipped (not run, not queued, state untouched), its
+    /// periodic schedule keeps advancing on its original grid, and data messages are still latched. <b>Re-enabled</b>: no catch-up, no activation is
+    /// replayed; a periodic component runs at its next grid instant, and that activation has <see cref="TimeEvent.Resumed"/> set and an
+    /// <see cref="TimeEvent.Interval"/> covering the whole time since its previous activation. A component driven only by one-shot requests
+    /// lost its pending request while disabled; on re-enable it is activated once at the current instant (also <c>Resumed</c>) so it can re-arm itself.
+    /// </summary>
+    public void SetTimeParticipation(string nodeId, TimeParticipation value)
+    {
+        var slot = StepSlot(nodeId);
+        var step = slot.Step!;
+        bool rearm;
+        lock (_scheduleLock)
+        {
+            step.RuntimeOverride = value;
+            rearm = step.Dropped && IsTimeEnabled(slot);
+            if (rearm) step.Dropped = false;
+        }
+        if (rearm) Schedule(nodeId, Now, wake: true);
+    }
+
+    private Slot StepSlot(string nodeId)
+    {
+        if (!_started) throw new InvalidOperationException("StartAsync must precede changing time participation.");
+        if (!_slots.TryGetValue(nodeId, out var slot)) throw new ArgumentException("Unknown node ID.", nameof(nodeId));
+        return slot.Step is not null ? slot : throw new InvalidOperationException($"Node '{nodeId}' is not time-driven; time participation applies to time-driven components only.");
     }
 
     private bool TryPeekNext(out DateTimeOffset at)
@@ -246,9 +290,10 @@ public sealed class FlowRuntime : IAsyncDisposable
     {
         try
         {
-            while (!_stop.IsCancellationRequested && TryPeekNext(out var next))
+            while (!_stop.IsCancellationRequested)
             {
-                if (State == FlowSessionState.Paused) { await SleepAsync(null); continue; }    // until resumed or stopped
+                // Nothing scheduled (for example a one-shot component that was disabled): wait until something is scheduled or the session stops.
+                if (!TryPeekNext(out var next) || State == FlowSessionState.Paused) { await SleepAsync(null); continue; }
                 var wait = next - Now;
                 if (wait > TimeSpan.Zero && !await SleepAsync(wait)) continue;                 // woken by pause/resume: re-evaluate
                 if (State == FlowSessionState.Paused) continue;
@@ -264,15 +309,26 @@ public sealed class FlowRuntime : IAsyncDisposable
         lock (_scheduleLock)
             while (_schedule.TryPeek(out var id, out var key) && key.At <= at) { _schedule.Dequeue(); due.Add(id); }
         if (_clock.IsSimulated) _now = at;
-        var work = due.Select(id => _slots[id]).ToArray();
+        // Components whose time participation is disabled skip this instant: not stepped, not counted, periodic schedule kept on its grid.
+        var work = new List<Slot>();
+        foreach (var id in due)
+        {
+            var slot = _slots[id];
+            if (IsTimeEnabled(slot)) { work.Add(slot); continue; }
+            lock (_scheduleLock) { slot.Step!.Skipped = true; if (slot.Step.Component.Period is not { } p || p <= TimeSpan.Zero) slot.Step.Dropped = true; }
+            if (slot.Step!.Component.Period is { } period && period > TimeSpan.Zero) Schedule(id, at + period);
+        }
+        if (work.Count == 0) return;
         // (1) freeze
         var frozen = work.Select(s => s.Step!.Freeze()).ToArray();
         // (2) compute from frozen values only
-        var results = new StepResult?[work.Length];
-        for (var i = 0; i < work.Length; i++)
+        var results = new StepResult?[work.Count];
+        for (var i = 0; i < work.Count; i++)
         {
             var step = work[i].Step!;
-            var time = new TimeEvent(at, step.Last is { } last ? at - last : TimeSpan.Zero, step.Count);
+            bool resumed;
+            lock (_scheduleLock) { resumed = step.Skipped; step.Skipped = false; }
+            var time = new TimeEvent(at, step.Last is { } last ? at - last : TimeSpan.Zero, step.Count, resumed);
             try { results[i] = await step.Component.StepAsync(new StepInput(time, step.State?.DeepClone(), frozen[i]), ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception error)
@@ -282,7 +338,7 @@ public sealed class FlowRuntime : IAsyncDisposable
             }
         }
         // (3) publish states and reschedule
-        for (var i = 0; i < work.Length; i++)
+        for (var i = 0; i < work.Count; i++)
         {
             var step = work[i].Step!;
             step.Last = at; step.Count++;
@@ -291,7 +347,7 @@ public sealed class FlowRuntime : IAsyncDisposable
             if (results[i]?.NextIn is { } next && next > TimeSpan.Zero) Schedule(work[i].Definition.Id, at + next);
         }
         // (4) outputs, stamped with the instant
-        for (var i = 0; i < work.Length; i++)
+        for (var i = 0; i < work.Count; i++)
         {
             if (results[i] is not { } result) continue;
             var definition = work[i].Definition;
@@ -509,6 +565,12 @@ public sealed class FlowRuntime : IAsyncDisposable
         public JsonNode? State { get; set; } = component.InitialState?.DeepClone();
         public DateTimeOffset? Last { get; set; }
         public long Count { get; set; }
+        /// <summary>Runtime override of the participation (Inherit = none).</summary>
+        public TimeParticipation RuntimeOverride { get; set; }
+        /// <summary>An activation was skipped since the last real one (set while disabled; reported once as TimeEvent.Resumed).</summary>
+        public bool Skipped { get; set; }
+        /// <summary>A one-shot-driven component lost its pending request while disabled and needs re-arming on enable.</summary>
+        public bool Dropped { get; set; }
         public void Latch(FlowMessage message)
         {
             lock (_gate) _pending[message.Port ?? definition.InputNames[0]] = message;
