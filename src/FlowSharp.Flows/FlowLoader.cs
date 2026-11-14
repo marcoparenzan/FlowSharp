@@ -19,11 +19,11 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
         "mqtt-in", "mqtt-out", "mqtt", "amqp-in", "amqp-out", "amqp", "opcua-in", "opcua-out", "opcua-read", "opcua-write", "opcua-subscribe", "opcua",
         "opc-ua-in", "opc-ua-out", "opc-read", "opc-write", "opc-subscribe", "eventhub-in", "eventhub-out", "eventhub", "event-hub-in", "event-hub-out",
         "http-in", "http-out", "http-request", "http-response", "websocket-in", "websocket-out", "tcp-in", "tcp-out", "udp-in", "udp-out",
-        "timer", "file-in", "file-out"
+        "timer", "file-in", "file-out", "pid", "first-order"
     };
     private static readonly HashSet<string> ConnectionTypes = new(StringComparer.Ordinal)
     { "mqtt", "amqp", "opcua", "opc-ua", "eventhub", "event-hub", "http", "folder", "websocket", "tcp", "udp" };
-    private static readonly string[] NodeKeys = ["id", "type", "name", "label", "valueFrom", "description", "glob", "roots", "settings", "connection", "topic", "decode", "encode", "qos", "retain", "intervalMs", "publishingIntervalMs", "samplingIntervalMs", "queueSize", "discardOldest", "payload", "properties", "nodeId", "objectId", "methodId", "arguments", "dataType", "valueProperty", "attributeId", "method", "url", "path", "headers", "queue", "exchange", "routingKey", "consumerGroup", "eventHub", "partitionId", "mode", "rules", "property", "value", "delayMs", "scope", "active", "repeat", "once", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params", "route", "maxBodyBytes", "timeoutMs", "maxConcurrency", "statusCode", "contentType", "followRedirects", "maxRedirects", "tls", "root", "pathProperty", "maxBytes", "overwrite", "destination", "destinationProperty", "destinationRoot", "recursive", "debounceMs", "stableMs", "pollMs", "rescanMs", "eventCapacity"];
+    private static readonly string[] NodeKeys = ["id", "type", "name", "label", "valueFrom", "description", "glob", "roots", "settings", "connection", "topic", "decode", "encode", "qos", "retain", "intervalMs", "publishingIntervalMs", "samplingIntervalMs", "queueSize", "discardOldest", "payload", "properties", "nodeId", "objectId", "methodId", "arguments", "dataType", "valueProperty", "attributeId", "method", "url", "path", "headers", "queue", "exchange", "routingKey", "consumerGroup", "eventHub", "partitionId", "mode", "rules", "property", "value", "delayMs", "scope", "active", "repeat", "once", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params", "route", "maxBodyBytes", "timeoutMs", "maxConcurrency", "statusCode", "contentType", "followRedirects", "maxRedirects", "tls", "root", "pathProperty", "maxBytes", "overwrite", "destination", "destinationProperty", "destinationRoot", "recursive", "debounceMs", "stableMs", "pollMs", "rescanMs", "eventCapacity", "periodMs", "tauMs", "kp", "ki", "kd", "gain", "initial"];
     private static readonly HashSet<string> Structural = new(StringComparer.Ordinal)
     { "id", "type", "settings", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params" };
 
@@ -430,8 +430,11 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
                 case "decode": case "encode":
                     if (value is null || !value.TryGetValue<string>(out var format) || format is not ("json" or "text" or "binary")) throw f.Error(source, "SCHEMA", "Unsupported payload format.");
                     break;
-                case "qos": case "port": case "intervalMs": case "delayMs":
+                case "qos": case "port": case "intervalMs": case "delayMs": case "periodMs": case "tauMs":
                     if (value is null || !value.TryGetValue<long>(out var number) || number < (pair.Key is "qos" or "delayMs" ? 0 : 1) || number > (pair.Key == "qos" ? 2 : pair.Key == "port" ? 65535 : int.MaxValue)) throw f.Error(source, "SCHEMA", "Numeric setting is outside its integer range.");
+                    break;
+                case "kp": case "ki": case "kd": case "gain": case "initial":
+                    if (value is null || !(value.TryGetValue<long>(out _) || value.TryGetValue<double>(out var real) && double.IsFinite(real))) throw f.Error(source, "SCHEMA", "Setting must be a finite number.");
                     break;
                 case "retain": case "once": case "active":
                     if (value is null || !value.TryGetValue<bool>(out _)) throw f.Error(source, "SCHEMA", "Setting must be a boolean.");

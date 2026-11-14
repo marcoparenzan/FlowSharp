@@ -51,18 +51,78 @@ Rules:
 
 ## 3. Events and messages
 
-- **Implemented.** `FlowMessage` is the envelope: id, topic, payload (`JsonPayload`, `BinaryPayload`, `TextPayload`), properties, hop count, error, delivery port. JSON payloads are cloned per branch; binary memory is shared read-only.
-- **Decided.** A common `FlowEvent` with `NotificationEvent` (data, commands, notifications) and `TimeEvent`. Every message carries a logical instant; the envelope also distinguishes physical receive time and physical processing time.
+- **Implemented.** `FlowMessage` is the envelope: id, topic, payload (`JsonPayload`, `BinaryPayload`, `TextPayload`), properties, hop count, error, delivery port, **`LogicalTime`** and **`ReceivedAt`**. JSON payloads are cloned per branch; binary memory is shared read-only.
+- **Implemented.** `LogicalTime` is the instant on the session clock. The runtime stamps it when a message first enters the graph (current logical time) and keeps it through clones and sends; a step at instant T sends outputs stamped T. `ReceivedAt` is the physical time at which the runtime accepted the message for its current destination (diagnostic only). The physical processing time is not stored.
+- **Implemented.** The reserved time input is the `TimeEvent` (`Now`, `Interval`, `Sequence`) delivered to time-driven components; it is not a data port and cannot be wired.
+- **Open.** A common `FlowEvent` base type (`NotificationEvent` / `TimeEvent`) as one queue type for nodes that react to both; today data and time take different paths (§4).
 
-## 4. Time (decided, not implemented)
+## 4. Time as an event (implemented, version 1)
 
-- Each node has one reserved time input, separate from data ports (edges: to evaluate). A session clock (real or simulated, built on .NET `TimeProvider`) drives a time bus; components may request periodic or one-shot activations through the clock, never through their own timers. Adapters' real-time needs stay explicit and separate.
-- **Semantics proposed by the author, pending confirmation of the wording:** at each logical instant a component reads its *current state* and the inputs of that instant, *computes the evolution*, then *updates the state*. Reads see values frozen at the instant, so the order of arrival within the same instant does not change the result (discrete-time `x(t+1) = f(x(t), u(t))`). The runtime will separate reading (frozen state/inputs) from writing (new state published at the end of the instant).
-- To define before implementing: the interval carried by a `TimeEvent` for components activated at a rate different from the base clock; late external messages; the condition for the simulated clock to advance; messages produced during the current instant; zero-delay cycles (today guarded only by `MaxHops`).
+### Session clock
 
-## 5. Execution proxy (implemented, to be extended)
+`FlowRuntime(..., clock: FlowClock.Real())` (default; any `TimeProvider`) or `FlowClock.Simulated(start)`.
 
-Every node runs behind its own bounded mailbox and **one sequential worker**: a component never processes two events concurrently, independently of the host. Block or drop-oldest admission, cyclic back-pressure detection, catch routing and hop limits live in the runtime, not in plugins. The time input and logical ordering will be added here.
+- **Simulated**: logical time moves only when the host calls `AdvanceAsync(until)` / `AdvanceByAsync(duration)`. Scheduled instants are processed in order; after each instant the runtime waits until every message it caused has been handled (quiescence), then moves on. A run is deterministic and independent of machine speed. `Now` ends at `until`.
+- **Real**: each instant fires when the provider reaches it. The instant is the *scheduled* time, not the wake-up time, so periods do not drift; if processing falls behind, overdue instants are processed back to back (none is skipped). `AdvanceAsync` is refused.
+- Nodes read the logical time through `INodeContext.Now`. Model logic must use it, not the machine clock. Connectors keep their own real-time needs (keep-alive, timeouts), which are explicit and separate.
+
+### Time-driven components: read, compute, update
+
+A component implementing `IStepComponent` is time-driven: `state(t+1), outputs(t) = f(state(t), inputs(t))`.
+
+- **State** is explicit JSON (`InitialState`, then the state returned by each step). It belongs to the execution, can be cloned, and is the basis for future state snapshots.
+- **Inputs are latched**: a message arriving on a data input is not processed; the runtime keeps the last message per input port.
+- **Activations**: periodic (`Period`, first at the session start), one-shot on request (`StepResult.NextIn`, relative to the current instant), or once at the start (`FirstActivation`). All go through the session clock.
+- **At each instant T**, for the components due at T, the runtime:
+  1. **freezes** each component's inputs (messages latched before this point) and state;
+  2. **computes** every step, each reading only its own frozen copy;
+  3. **updates**: publishes the new states and schedules the next activations;
+  4. **sends** the outputs, stamped T.
+
+  Step (2) reads nothing written during the same instant, so **the order in which components are computed cannot change the result**. This is tested by computing two cross-coupled components in both orders and by loading the same flow with nodes and edges declared in reverse order.
+- **Consequence**: an output produced at T reaches another time-driven component at its next activation after T (a one-step delay, as in discrete-time systems). Feedback loops between time-driven components therefore never form a zero-delay cycle.
+- **`Interval`** is the logical time since *this* component's previous activation (zero at its first). A component with period 500 ms sees 500 ms, whatever the period of other components.
+- Messages towards event-driven nodes (scripts, connectors, debug) are processed immediately, as before. In simulation they are processed within the instant that produced them (quiescence) and carry its logical time.
+- Late messages: a message gets the current logical time when it enters; there is no rejection or reordering of "late" external messages in version 1. A message latched after the freeze of instant T is seen at the next activation.
+- A failing step keeps its previous state, reports status `STEP_ERROR` and does not stop later activations.
+
+### Built-in time-driven components (demonstration library)
+
+| type | ports | settings | behaviour |
+|---|---|---|---|
+| `pid` | inputs `setpoint`, `measure` (must be declared); output `out` | `periodMs` (required), `kp` (1), `ki` (0), `kd` (0) | e = sp − pv; integral += e·dt; derivative = Δe/dt; out = kp·e + ki·integral + kd·derivative |
+| `first-order` | input `in`, output `out` | `periodMs`, `tauMs` (required), `gain` (1), `initial` (0) | outputs y(t), then y += dt·(gain·u − y)/tau (explicit Euler) |
+
+Numeric inputs are a JSON number or an object with `value`; a port that never received a message reads 0.
+
+```yaml
+schema: 2
+name: pid-loop
+nodes:
+  - { id: sp, type: inject, once: true, payload: 1.0 }
+  - { id: pid, type: pid, inputs: [setpoint, measure], periodMs: 100, kp: 2, ki: 1 }
+  - { id: plant, type: first-order, periodMs: 100, tauMs: 1000, gain: 1 }
+  - { id: scope, type: debug }
+edges:
+  - { id: sp-pid, from: sp, to: { node: pid, port: setpoint } }
+  - { id: cmd, from: pid, to: plant }
+  - { id: fb, from: plant, to: { node: pid, port: measure } }
+  - { id: obs, from: plant, to: scope }
+```
+
+In 20 s of simulated time this loop settles within 2% of the setpoint; the same flow runs on the real clock unchanged.
+
+### Still open
+
+- Time participation policy (inherit/enable/disable per session, subgraph, component) and pause/resume of the session clock.
+- Scripts as time-driven components (QBSharp, PySharp, MatSharp): the engines need a step entry point with state, inputs and logical time.
+- Edges with time behaviour (delay, buffer).
+- `inject.intervalMs` still uses the machine clock (`Task.Delay`), so it does not follow the simulated clock; `inject.once` now fires during start, before the first instant.
+- Continuous-time simulation (numerical integration beyond explicit Euler in a single component, coordinated evaluation) is not addressed by the step mechanism.
+
+## 5. Execution proxy (implemented)
+
+Every event-driven node runs behind its own bounded mailbox and **one sequential worker**: a component never processes two events concurrently, independently of the host. Block or drop-oldest admission, cyclic back-pressure detection, catch routing and hop limits live in the runtime, not in plugins. Time-driven components are handled by the same runtime without a mailbox: input latches plus the instant scheduler, one step per component per instant.
 
 ## 6. Language engines
 

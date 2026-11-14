@@ -44,7 +44,11 @@ HTTP followed by Folder were implemented and integrated into Host/Flows. Final c
 
 Implemented: schema 2 (named input/output ports, edges as components with stable ids, `forward` edge type), single graph resolution for schema 1 and 2, runtime routing through edges with delivery port, explicit `migrate` command with backups and graph-equality check. 16 new tests (loader, routing to named ports, fan-out copies, nine invalid graphs, includes, refused edge types, wire ids, real demo-plant migration with identical QBSharp results). Full suite: **437 passed, 0 failed, 1 skipped** (the same Windows HTTPS skip). Host `migrate` + `demo` verified on a copy of the demo configuration. Plan and decisions: LANGUAGE.md.
 
-Next steps of the language engine, in order: time as an event (logical instant in the envelope, session clock real/simulated, time input, scheduler v1 with the read-compute-update semantics, after confirmation of LANGUAGE.md §4); execution sessions with explicit lifecycle; time participation policy; PySharp and MatSharp script engines via CodeSharp; fluent .NET API. The editor comes after the engine.
+## Language engine — step 2: time as an event (2026-11-14)
+
+Implemented: logical and physical time on messages, session clock (real or simulated, deterministic `AdvanceAsync`), time-driven `IStepComponent` with explicit JSON state, latched inputs, periodic/one-shot activations and the freeze-compute-update-send instant semantics (order-independent), built-in `pid` and `first-order`, PID closed loop as the demonstration scenario. 10 new tests (closed loop convergence, determinism and declaration-order independence, cross-coupled order independence, intervals/sequence/stamps, one-shot requests, failing step, real clock, configuration errors). Debug and Release full suites: **447 passed, 0 failed, 1 skipped**; time tests repeated 5 times, identical. Semantics: LANGUAGE.md §4.
+
+Next steps of the language engine, in order (time as an event v1 is done; remaining time items are in LANGUAGE.md §4 "Still open"): time as an event (logical instant in the envelope, session clock real/simulated, time input, scheduler v1 with the read-compute-update semantics, after confirmation of LANGUAGE.md §4); execution sessions with explicit lifecycle; time participation policy; PySharp and MatSharp script engines via CodeSharp; fluent .NET API. The editor comes after the engine.
 
 ## Later work — not accepted as complete
 

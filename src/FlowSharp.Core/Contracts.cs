@@ -149,6 +149,11 @@ public sealed record FlowMessage
     public MessageError? Error { get; init; }
     /// <summary>The input port the message was delivered to (set by the runtime from the edge). Null for direct injection.</summary>
     public string? Port { get; init; }
+    /// <summary>Logical instant of the message on the session clock. Stamped by the runtime when it first enters the graph
+    /// (the current logical time); messages produced by a step at instant T carry T. Clones keep it.</summary>
+    public DateTimeOffset? LogicalTime { get; init; }
+    /// <summary>Physical (wall-clock) time at which the runtime accepted the message for its current destination. Diagnostic only.</summary>
+    public DateTimeOffset? ReceivedAt { get; init; }
     public FlowMessage DeepClone() => this with
     {
         Payload = Payload switch { JsonPayload j => new JsonPayload(j.Value?.DeepClone()), BinaryPayload b => b, TextPayload t => t, _ => throw new NotSupportedException() },
@@ -171,6 +176,8 @@ public interface INodeContext
     /// <summary>External sources enter their own mailbox before any downstream work or transport acknowledgment.</summary>
     ValueTask ReceiveAsync(FlowMessage message, CancellationToken ct = default) => throw new NotSupportedException("This context does not support source mailbox injection.");
     void Status(string state, string? text = null);
+    /// <summary>Current logical time of the session clock (simulated or real). Model logic must use this, not the machine clock.</summary>
+    DateTimeOffset Now => DateTimeOffset.UtcNow;
 }
 public interface INode : IAsyncDisposable
 {

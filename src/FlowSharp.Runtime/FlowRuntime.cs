@@ -14,6 +14,13 @@ public sealed class FlowRuntime : IAsyncDisposable
     private readonly string? _stateRoot;
     private readonly Func<INodeContext, INode?>? _factory;
     private readonly int _maxHops;
+    private readonly FlowClock _clock;
+    private readonly object _scheduleLock = new();
+    private readonly PriorityQueue<string, (DateTimeOffset At, long Sequence)> _schedule = new();
+    private readonly SemaphoreSlim _advanceGate = new(1, 1);
+    private long _scheduleSequence;
+    private DateTimeOffset _start, _now;
+    private Task _timeLoop = Task.CompletedTask;
     private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
     private readonly HashSet<string> _cyclicEdges = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Node, string Port), List<EdgeDefinition>> _routes = new();
@@ -29,12 +36,18 @@ public sealed class FlowRuntime : IAsyncDisposable
     private bool _disposed;
 
     public FlowRuntime(FlowDefinition flow, IScriptEngine engine, ILoggerFactory loggerFactory,
-        string? stateRoot = null, Func<INodeContext, INode?>? overrideFactory = null, int maxHops = 128)
+        string? stateRoot = null, Func<INodeContext, INode?>? overrideFactory = null, int maxHops = 128, FlowClock? clock = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxHops, 1);
         _flow = flow; _engine = engine; _logs = loggerFactory; _stateRoot = stateRoot;
         _factory = overrideFactory; _maxHops = maxHops;
+        _clock = clock ?? FlowClock.Real();
+        _start = _now = _clock.FixedStart ?? _clock.Provider.GetUtcNow();
     }
+
+    /// <summary>Current logical time: the simulated instant, or the real clock.</summary>
+    public DateTimeOffset Now => _clock.IsSimulated ? _now : _clock.Provider.GetUtcNow();
+    public FlowClock Clock => _clock;
 
     public long DebugCount => Interlocked.Read(ref _debugCount);
     public long DroppedCount => Interlocked.Read(ref _droppedCount);
@@ -99,14 +112,143 @@ public sealed class FlowRuntime : IAsyncDisposable
                 next.Add(edge.To.Node);
             }
             foreach (var slot in _slots.Values)
+            {
                 slot.Node = _factory?.Invoke(slot.Context) ?? await CreateNodeAsync(slot.Context, ct);
+                if (slot.Node is IStepComponent step)
+                {
+                    slot.Step = new StepState(step, slot.Definition);
+                    if (step.FirstActivation) Schedule(slot.Definition.Id, _start);
+                }
+            }
             foreach (var edge in _routes.Values.SelectMany(x => x))
                 if (Reaches(edge.To.Node, edge.From.Node, [])) _cyclicEdges.Add(edge.Id);
             _started = true;
             foreach (var slot in _slots.Values) slot.Worker = WorkAsync(slot);
             foreach (var slot in _slots.Values.OrderBy(s => s.Node!.IsSource)) await slot.Node!.StartAsync(ct);
+            if (!_clock.IsSimulated && _slots.Values.Any(s => s.Step is not null)) _timeLoop = RealTimeLoopAsync();
         }
         finally { _lifecycle.Release(); }
+    }
+
+    // ---- Time -----------------------------------------------------------------------------------------------------
+    // At each logical instant the due step components (1) freeze their latched inputs and state, (2) compute, reading only the
+    // frozen values, (3) publish new states and reschedule, (4) send outputs stamped with the instant. Because (2) reads nothing
+    // written in the same instant, the order in which components are computed cannot change the result.
+
+    private void Schedule(string nodeId, DateTimeOffset at)
+    {
+        lock (_scheduleLock) _schedule.Enqueue(nodeId, (at, _scheduleSequence++));
+    }
+
+    private bool TryPeekNext(out DateTimeOffset at)
+    {
+        lock (_scheduleLock)
+        {
+            if (_schedule.TryPeek(out _, out var key)) { at = key.At; return true; }
+            at = default; return false;
+        }
+    }
+
+    /// <summary>
+    /// Simulated clock only: processes every scheduled instant up to <paramref name="until"/>, in order, waiting after each one until
+    /// all messages it caused have been handled; then sets the logical time to <paramref name="until"/>. Returns the number of instants.
+    /// </summary>
+    public async Task<int> AdvanceAsync(DateTimeOffset until, CancellationToken ct = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_clock.IsSimulated) throw new InvalidOperationException("AdvanceAsync requires a simulated clock.");
+        if (!_started) throw new InvalidOperationException("StartAsync must precede AdvanceAsync.");
+        await _advanceGate.WaitAsync(ct);
+        try
+        {
+            await DrainAsync(ct);
+            var instants = 0;
+            while (TryPeekNext(out var next) && next <= until)
+            {
+                await ProcessInstantAsync(next, ct);
+                await DrainAsync(ct);
+                instants++;
+            }
+            if (until > _now) _now = until;
+            return instants;
+        }
+        finally { _advanceGate.Release(); }
+    }
+
+    /// <summary>Simulated clock only: advances by <paramref name="duration"/> of logical time.</summary>
+    public Task<int> AdvanceByAsync(TimeSpan duration, CancellationToken ct = default) => AdvanceAsync(Now + duration, ct);
+
+    // Real clock: each instant is the scheduled time, not the wake-up time, so periods do not drift. If processing falls behind,
+    // overdue instants are processed back to back (none is skipped).
+    private async Task RealTimeLoopAsync()
+    {
+        try
+        {
+            while (!_stop.IsCancellationRequested && TryPeekNext(out var next))
+            {
+                var wait = next - _clock.Provider.GetUtcNow();
+                if (wait > TimeSpan.Zero) await Task.Delay(wait, _clock.Provider, _stop.Token);
+                await ProcessInstantAsync(next, _stop.Token);
+            }
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    private async Task ProcessInstantAsync(DateTimeOffset at, CancellationToken ct)
+    {
+        var due = new SortedSet<string>(StringComparer.Ordinal);
+        lock (_scheduleLock)
+            while (_schedule.TryPeek(out var id, out var key) && key.At <= at) { _schedule.Dequeue(); due.Add(id); }
+        if (_clock.IsSimulated) _now = at;
+        var work = due.Select(id => _slots[id]).ToArray();
+        // (1) freeze
+        var frozen = work.Select(s => s.Step!.Freeze()).ToArray();
+        // (2) compute from frozen values only
+        var results = new StepResult?[work.Length];
+        for (var i = 0; i < work.Length; i++)
+        {
+            var step = work[i].Step!;
+            var time = new TimeEvent(at, step.Last is { } last ? at - last : TimeSpan.Zero, step.Count);
+            try { results[i] = await step.Component.StepAsync(new StepInput(time, step.State?.DeepClone(), frozen[i]), ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception error)
+            {
+                PublishStatus(new(work[i].Definition.Id, "error", error is FlowDiagnosticException d ? d.Code : "STEP_ERROR"));
+                work[i].Context.Logger.LogWarning("Step failed at a logical instant; state kept, next activations continue.");
+            }
+        }
+        // (3) publish states and reschedule
+        for (var i = 0; i < work.Length; i++)
+        {
+            var step = work[i].Step!;
+            step.Last = at; step.Count++;
+            if (results[i] is { } result) step.State = result.State;
+            if (step.Component.Period is { } period && period > TimeSpan.Zero) Schedule(work[i].Definition.Id, at + period);
+            if (results[i]?.NextIn is { } next && next > TimeSpan.Zero) Schedule(work[i].Definition.Id, at + next);
+        }
+        // (4) outputs, stamped with the instant
+        for (var i = 0; i < work.Length; i++)
+        {
+            if (results[i] is not { } result) continue;
+            var definition = work[i].Definition;
+            foreach (var output in result.Outputs)
+            {
+                var port = IndexOf(definition.OutputNames, output.Port);
+                try
+                {
+                    if (port < 0) throw new RouteException("INVALID_PORT");
+                    await SendAsync(definition, port, new FlowMessage { Payload = output.Payload, LogicalTime = at }, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception error) { PublishStatus(new(definition.Id, "error", error is RouteException r ? r.Code : "STEP_OUTPUT")); }
+            }
+        }
+    }
+
+    private static int IndexOf(IReadOnlyList<string> names, string name)
+    {
+        for (var i = 0; i < names.Count; i++) if (names[i] == name) return i;
+        return -1;
     }
 
     private bool Reaches(string from, string target, HashSet<string> seen)
@@ -129,6 +271,8 @@ public sealed class FlowRuntime : IAsyncDisposable
             "catch" => new PassNode(context),
             "status" => new StatusSourceNode(context, this),
             "comment" => new CommentNode(),
+            "pid" => new PidNode(context.Definition),
+            "first-order" => new FirstOrderNode(context.Definition),
             _ => throw new NotSupportedException($"Unsupported node type '{context.Definition.Type}'; register an explicit factory for connectors.")
         };
     }
@@ -143,6 +287,9 @@ public sealed class FlowRuntime : IAsyncDisposable
 
     private async ValueTask EnqueueAsync(Slot slot, FlowMessage owned, CancellationToken ct, bool failOnFull = false)
     {
+        owned = owned with { LogicalTime = owned.LogicalTime ?? Now, ReceivedAt = _clock.Provider.GetUtcNow() };
+        // Step components do not process messages: the last message per input port is latched for the next instant.
+        if (slot.Step is { } step) { step.Latch(owned); return; }
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
         AddPending();
         var accepted = false;
@@ -263,6 +410,7 @@ public sealed class FlowRuntime : IAsyncDisposable
             _disposed = true;
             foreach (var slot in _slots.Values) slot.Mailbox.Writer.TryComplete();
             await Task.WhenAll(_slots.Values.Select(s => s.Worker));
+            await _timeLoop;
             List<Exception> failures = [];
             foreach (var slot in _slots.Values)
             {
@@ -284,6 +432,31 @@ public sealed class FlowRuntime : IAsyncDisposable
         public SemaphoreSlim WriterGate { get; } = new(1, 1);
         public INode? Node { get; set; }
         public Task Worker { get; set; } = Task.CompletedTask;
+        public StepState? Step { get; set; }
+    }
+    /// <summary>Per step component: state, latched inputs (pending = since the last freeze), activation bookkeeping.</summary>
+    private sealed class StepState(IStepComponent component, NodeDefinition definition)
+    {
+        private readonly object _gate = new();
+        private readonly Dictionary<string, FlowMessage> _pending = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, FlowMessage> _committed = new(StringComparer.Ordinal);
+        public IStepComponent Component { get; } = component;
+        public JsonNode? State { get; set; } = component.InitialState?.DeepClone();
+        public DateTimeOffset? Last { get; set; }
+        public long Count { get; set; }
+        public void Latch(FlowMessage message)
+        {
+            lock (_gate) _pending[message.Port ?? definition.InputNames[0]] = message;
+        }
+        public IReadOnlyDictionary<string, FlowMessage> Freeze()
+        {
+            lock (_gate)
+            {
+                foreach (var pair in _pending) _committed[pair.Key] = pair.Value;
+                _pending.Clear();
+                return _committed.ToDictionary(p => p.Key, p => p.Value.DeepClone(), StringComparer.Ordinal);
+            }
+        }
     }
     private sealed class RuntimeContext(FlowRuntime runtime, NodeDefinition definition, ContextScopes scopes, ILogger logger) : INodeContext
     {
@@ -293,6 +466,7 @@ public sealed class FlowRuntime : IAsyncDisposable
         public ValueTask SendAsync(int port, FlowMessage message, CancellationToken ct = default) => runtime.SendAsync(definition, port, message, ct);
         public ValueTask ReceiveAsync(FlowMessage message, CancellationToken ct = default) => runtime.EnqueueAsync(runtime._slots[definition.Id], message.DeepClone(), ct);
         public void Status(string state, string? text = null) => runtime.PublishStatus(new(definition.Id, state, text));
+        public DateTimeOffset Now => runtime.Now;
     }
     private sealed class RouteException(string code) : Exception(code) { public string Code { get; } = code; }
     private class PassNode(INodeContext context) : INode

@@ -10,22 +10,19 @@ internal sealed class InjectNode(INodeContext context) : INode
     public bool IsSource => true;
     private readonly CancellationTokenSource stop = new();
     private Task pump = Task.CompletedTask;
-    public ValueTask StartAsync(CancellationToken ct = default)
+    public async ValueTask StartAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var settings=context.Definition.Settings;
         var once=settings["once"]?.GetValue<bool>() ?? false;
         var interval=settings["intervalMs"] is { } n ? int.Parse(n.ToJsonString(),System.Globalization.CultureInfo.InvariantCulture) : 0;
-        if(once || interval>0) pump=PumpAsync(once,interval);
-        return ValueTask.CompletedTask;
+        // The once message is sent before StartAsync returns, so it precedes the first logical instant (deterministic in simulation).
+        if(once) await EmitAsync(ct);
+        if(interval>0) pump=PumpAsync(interval);
     }
-    private async Task PumpAsync(bool once,int interval)
+    private async Task PumpAsync(int interval)
     {
-        try
-        {
-            if(once) await EmitAsync(stop.Token);
-            if(interval>0) while(true) {await Task.Delay(interval,stop.Token);await EmitAsync(stop.Token);}
-        }
+        try { while(true) {await Task.Delay(interval,stop.Token);await EmitAsync(stop.Token);} }
         catch(OperationCanceledException) { }
     }
     private ValueTask EmitAsync(CancellationToken ct) => context.SendAsync(0,new FlowMessage {Payload=new JsonPayload(context.Definition.Settings["payload"]?.DeepClone()),Properties=context.Definition.Settings["properties"]?.DeepClone() as JsonObject ?? new()},ct);

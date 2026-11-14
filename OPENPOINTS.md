@@ -1,11 +1,18 @@
 # Open points
 
+## Language engine step 2: time (2026-11-14)
+
+- `inject.intervalMs` still uses `Task.Delay` (machine clock): it does not follow a simulated clock. `inject.once` now fires inside StartAsync (before the first instant); existing tests unchanged.
+- No time participation policy, no pause/resume of the clock, no late-message policy beyond stamping on entry.
+- Scripts cannot be time-driven yet (no step entry point in the engines). Only the built-in `pid` and `first-order` are step components.
+- The Host has no simulated mode; `run` uses the real clock. Simulation is available through the library API (`FlowClock.Simulated` + `AdvanceAsync`).
+- Real-clock test asserts only progress (>= 20 activations, rising output), not timing accuracy.
+
 ## Language engine step 1 (2026-11-14)
 
 - Edge behaviours: only `forward` exists. Other types load and then fail at start (`EDGE_TYPE`). Stateful edges (delay, buffer, filter) need their own worker/state; not designed yet.
 - Migrated flows keep port names `out1`..`outN`; meaningful names must be set by hand or later in the editor.
 - `migrate` loses YAML comments (writer limit). The external demo-plant fixture was **not** migrated; tests and the Host smoke used copies under BuildArtifacts.
-- Time semantics (LANGUAGE.md §4) await the author's confirmation of the wording before implementation.
 - Scripts still address outputs by index (`Send(1, msg)`); `Send("name", msg)` is not implemented.
 
 ## Independent re-verification (2026-11-14)
