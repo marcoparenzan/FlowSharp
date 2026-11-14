@@ -118,6 +118,13 @@
   ul.plain { @apply my-1 list-none p-0; } ul.plain li { @apply py-0.5; }
   .problems { @apply mt-1.5 max-h-[120px] overflow-y-auto rounded-md border border-red-900 bg-red-950/50 px-2.5 py-1.5; }
   .problems li.link { @apply cursor-pointer underline; }
+  .code-preview { @apply my-1 max-h-32 overflow-hidden rounded-md border border-edge bg-canvas p-2 font-mono text-xs whitespace-pre text-dim; }
+  .modal-backdrop { @apply fixed inset-0 z-50 grid place-items-center bg-black/60 p-6 backdrop-blur-sm; }
+  .modal { @apply flex h-[min(80vh,720px)] w-[min(1000px,100%)] flex-col overflow-hidden rounded-xl border border-edge bg-surface shadow-2xl shadow-black/60; }
+  .modal-head, .modal-foot { @apply flex items-center gap-3 px-3 py-2; }
+  .modal-head { @apply border-b border-edge; } .modal-foot { @apply border-t border-edge; }
+  .modal-head h2 { @apply text-sm font-semibold; }
+  .code-host { @apply min-h-0 flex-1; }
   .yaml-tab .yaml-box { @apply min-h-[280px]; height: calc(100vh - 290px); }
 }
 

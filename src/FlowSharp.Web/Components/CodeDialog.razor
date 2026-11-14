@@ -1,0 +1,96 @@
+@implements IAsyncDisposable
+@inject IJSRuntime Js
+
+@if (Visible)
+{
+    <div class="modal-backdrop" @onclick="CancelAsync">
+        <div class="modal" role="dialog" aria-modal="true" aria-label="@Title" @onclick:stopPropagation="true">
+            <header class="modal-head">
+                <h2>@Title</h2>
+                <span class="muted small">@Language</span>
+                <span class="spacer"></span>
+                <button type="button" aria-label="Close" @onclick="CancelAsync">✕</button>
+            </header>
+            <div class="code-host" @ref="host" data-code-host></div>
+            @if (error is not null)
+            {
+                <p class="error-text px-3">@error</p>
+            }
+            <footer class="modal-foot">
+                <span class="muted small">Ctrl+Enter applies, Esc cancels@(ReadOnly ? " (read only)" : "")</span>
+                <span class="spacer"></span>
+                <button type="button" @onclick="CancelAsync">Cancel</button>
+                <button type="button" class="primary" disabled="@ReadOnly" @onclick="ApplyAsync">Apply</button>
+            </footer>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public string Title { get; set; } = "Script";
+    [Parameter] public string Language { get; set; } = "";
+    [Parameter] public string Text { get; set; } = "";
+    [Parameter] public bool ReadOnly { get; set; }
+    /// <summary>Called with the edited text when the user applies.</summary>
+    [Parameter] public EventCallback<string> Applied { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+
+    private ElementReference host;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<CodeDialog>? self;
+    private bool opened;
+    private string? error;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Visible && !opened)
+        {
+            opened = true;
+            try
+            {
+                module ??= await Js.InvokeAsync<IJSObjectReference>("import", "./js/code-editor.js");
+                self ??= DotNetObjectReference.Create(this);
+                await module.InvokeVoidAsync("open", host, Text, Language, ReadOnly, self);
+            }
+            catch (JSDisconnectedException) { }
+            catch (JSException ex) { error = "The code editor could not be loaded: " + ex.Message; StateHasChanged(); }
+        }
+        else if (!Visible && opened)
+        {
+            opened = false;
+            error = null;
+        }
+    }
+
+    [JSInvokable] public Task OnApplyKey() => InvokeAsync(ApplyAsync);
+    [JSInvokable] public Task OnCancelKey() => InvokeAsync(CancelAsync);
+
+    private async Task ApplyAsync()
+    {
+        if (ReadOnly || module is null || !opened) return;
+        string text;
+        try
+        {
+            text = await module.InvokeAsync<string>("getValue", host);
+            await module.InvokeVoidAsync("dispose", host);
+        }
+        catch (JSDisconnectedException) { return; }   // the circuit is gone: nothing to apply to
+        await Applied.InvokeAsync(text);
+        await Closed.InvokeAsync();
+    }
+
+    private async Task CancelAsync()
+    {
+        try { if (module is not null && opened) await module.InvokeVoidAsync("dispose", host); }
+        catch (JSDisconnectedException) { }
+        await Closed.InvokeAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        self?.Dispose();
+        if (module is null) return;
+        try { await module.DisposeAsync(); } catch (JSDisconnectedException) { }
+    }
+}

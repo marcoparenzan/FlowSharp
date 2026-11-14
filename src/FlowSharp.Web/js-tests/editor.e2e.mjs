@@ -179,6 +179,38 @@ await step('editing a property in the panel changes the node', async () => {
   await until(async () => (await text(`${nodeSel('debug')} .node-label`)) === 'Greeting log', 'the label to change on the canvas');
 });
 
+await step('Edit script opens Monaco in a dialog; Apply writes the code, Cancel and Esc do not', async () => {
+  await click(`${nodeSel('greet')} .node-head`);
+  await until(() => evaluate(`document.querySelector('.props input')?.value === 'greet'`), 'the panel for the script node');
+  const side = await count('.props textarea.code');
+  if (side !== 1) throw new Error('only the YAML box should be a textarea in the panel, found ' + side);   // the code is no longer edited in the side panel
+  await click('[data-edit-code]');
+  await until(() => count('.modal .monaco-editor'), 'Monaco to load in the dialog', 30000);
+  await until(() => evaluate(`window.monaco?.editor.getEditors()[0]?.getValue().includes('Hello')`), 'the script text in Monaco');
+  const lang = await evaluate(`window.monaco.editor.getEditors()[0].getModel().getLanguageId()`);
+  if (lang !== 'vb') throw new Error('QBSharp should use the vb grammar, got ' + lang);
+  await shot('07-monaco');
+  // Cancel: a typed change is dropped
+  await click('.code-host .monaco-editor .view-lines');
+  await send('Input.insertText', { text: "' dropped\n" });
+  await click('.modal-foot button:not(.primary)');
+  await until(async () => (await count('.modal')) === 0, 'the dialog to close');
+  if ((await evaluate(`document.querySelector('[data-code-preview]').textContent`)).includes('dropped')) throw new Error('Cancel kept the change');
+  // Apply: a typed change reaches the document
+  await click('[data-edit-code]');
+  await until(() => evaluate(`window.monaco?.editor.getEditors()[0]?.getValue().includes('Hello')`), 'Monaco again');
+  await click('.code-host .monaco-editor .view-lines');
+  await send('Input.insertText', { text: "' from monaco\n" });
+  await click('.modal-foot button.primary');
+  await until(async () => (await count('.modal')) === 0, 'the dialog to close after Apply');
+  await until(async () => (await evaluate(`document.querySelector('[data-code-preview]').textContent`)).includes('from monaco'), 'the applied code in the preview');
+  // Esc closes without applying (Monaco handles the key)
+  await click('[data-edit-code]');
+  await until(() => evaluate(`window.monaco?.editor.getEditors()[0]?.getValue().includes('from monaco')`), 'Monaco a third time');
+  await click('.code-host .monaco-editor .view-lines');
+  await key('Escape', 'Escape', 27);
+  await until(async () => (await count('.modal')) === 0, 'Esc to close the dialog');
+});
 await step('Delete removes the selected node and the edge that touched it', async () => {
   await click(`${nodeSel('debug')} .node-head`);
   await key('Delete', 'Delete', 46);

@@ -32,6 +32,8 @@ The project starts with the application on the real clock. The page is a read-on
 
 Styling is Tailwind CSS v4. The source is `src/FlowSharp.Web/Styles/app.css`; `pwsh src/FlowSharp.Web/build-css.ps1` regenerates `wwwroot/css/app.css` (committed, so a normal build needs no node). Tailwind lives outside the repository: `cd D:\Dev\BuildArtifacts\tools\tailwind; npm i tailwindcss @tailwindcss/cli`.
 
+Script code is edited in a dialog with Monaco Editor (**Edit script...** in the node panel; Ctrl+Enter applies, Esc cancels). Monaco is served from the application (`wwwroot/lib/monaco`, a 4 MB subset: editor, VB for QBSharp, Python, C#, PowerShell), never from a CDN. `pwsh src/FlowSharp.Web/copy-monaco.ps1` refreshes it from `D:\Dev\BuildArtifacts\tools\monaco` (`npm i monaco-editor@0.52.2`). MatSharp has no Monaco grammar and shows as plain text.
+
 Browser check of the editor (needs Edge/Chrome, nothing is installed): `dotnet build src/FlowSharp.Web; pwsh src/FlowSharp.Web/js-tests/run-editor-e2e.ps1`.
 
 ## Numeric script steps (embedding library)

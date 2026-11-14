@@ -4,7 +4,7 @@
 
 Implemented: `FlowSharp.Editor`, `FlowSharp.Web` (Development and Embedded modes), tests and a real-browser check. Chosen without discussion (the user was away), to be reviewed:
 
-- Plain Blazor Server + SVG/HTML canvas, own small JS; no Monaco (textareas), no third-party graph library. Styling: Tailwind CSS v4 (requested by Marco), built by `build-css.ps1` from `Styles/app.css`, output committed, tool installed under BuildArtifacts\tools\tailwind (npm, local, nothing global).
+- Plain Blazor Server + SVG/HTML canvas, own small JS; Monaco Editor (requested by Marco) only for script code, in a dialog, served locally (no CDN); no third-party graph library. Styling: Tailwind CSS v4 (requested by Marco), built by `build-css.ps1` from `Styles/app.css`, output committed, tool installed under BuildArtifacts\tools\tailwind (npm, local, nothing global).
 - A project is a folder with `flow.yaml`; only the root file is edited visually, includes show as blocks and are edited in the YAML tab.
 - Editing the YAML tree loses comments on save (a backup of the old file is kept).
 - No authentication. Development is loopback-only; Embedded is open on whatever interface `--urls` gives, read-only by default.

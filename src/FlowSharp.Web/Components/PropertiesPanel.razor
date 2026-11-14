@@ -65,8 +65,10 @@ else if (SelectedKind == "node" && View.Nodes.FirstOrDefault(n => n.Id == Select
     }
     @if (schema is null || schema.Settings.Any(s => SchemaCatalog.EditorFor(s.Kind) == SchemaCatalog.Editor.Code) || node.Type is "script" or "script-step")
     {
-        <label class="field"><span>Script <small class="muted">written as a literal block</small></span>
-            <textarea rows="10" class="code" spellcheck="false" value="@Doc.NodeValue(node.Id, KeyCode)" disabled="@ReadOnly" @onchange="e => SetCodeAsync(node.Id, e)"></textarea></label>
+        var code = Doc.NodeValue(node.Id, KeyCode) ?? "";
+        <div class="field"><span>Script <small class="muted">@(CodeLines(code)) lines</small></span>
+            <pre class="code-preview" data-code-preview>@CodePreview(code)</pre>
+            <button type="button" class="primary" data-edit-code @onclick="() => OpenCode(node.Id, code)">@(ReadOnly ? "View script…" : "Edit script…")</button></div>
     }
     @if (schema is null)
     {
@@ -135,6 +137,9 @@ else
 }
 </div>
 
+<CodeDialog Visible="codeOpen" Title="@("Script of " + codeNode)" Language="@codeLanguage" Text="@codeText" ReadOnly="ReadOnly"
+            Applied="ApplyCodeAsync" Closed="CloseCode" />
+
 @code {
     private static readonly string[] TimeOptions = ["inherit", "enable", "disable"];
 
@@ -181,7 +186,21 @@ else
     private Task SetTextAsync(string id, string key, ChangeEventArgs e) { var text = Text(e); return Do(d => d.SetNodeText(id, key, text)); }
     private Task SetValueAsync(string id, string key, ChangeEventArgs e) { var text = Text(e); return Do(d => d.SetNodeValue(id, key, text)); }
     private Task SetBoolAsync(string id, string key, ChangeEventArgs e) { var on = e.Value is true; return Do(d => d.SetNodeValue(id, key, on ? "true" : "false")); }
-    private Task SetCodeAsync(string id, ChangeEventArgs e) { var code = Text(e); return Do(d => d.SetNodeCode(id, code)); }
+    private bool codeOpen;
+    private string codeNode = "", codeText = "", codeLanguage = "";
+
+    private void OpenCode(string id, string code)
+    {
+        codeNode = id; codeText = code;
+        // A script node without a language setting is QBSharp (the engine default).
+        codeLanguage = Doc?.NodeValue(id, "language") is { Length: > 0 } language ? language : "qbsharp";
+        codeOpen = true;
+    }
+
+    private void CloseCode() => codeOpen = false;
+    private Task ApplyCodeAsync(string code) { var id = codeNode; return Do(d => d.SetNodeCode(id, code)); }
+    private static int CodeLines(string code) => code.Length == 0 ? 0 : code.TrimEnd().Split('\n').Length;
+    private static string CodePreview(string code) { var lines = code.TrimEnd().Split('\n'); return string.Join("\n", lines.Take(6)) + (lines.Length > 6 ? "\n…" : ""); }
     private Task SetTimeAsync(string id, ChangeEventArgs e) { var time = e.Value?.ToString() ?? "inherit"; return Do(d => d.SetNodeTime(id, time)); }
     private Task SetFlowTimeAsync(ChangeEventArgs e) { var time = e.Value?.ToString() ?? "inherit"; return Do(d => d.SetFlowTime(time)); }
     private Task ApplyNodeYamlAsync(string id) { var text = nodeYaml; return Do(d => d.SetNodeYaml(id, text)); }

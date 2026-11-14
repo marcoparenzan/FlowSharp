@@ -66,6 +66,9 @@ public sealed class WebHostTests
         Assert.Contains("tailwindcss", css);   // the generated Tailwind build, not a stale hand-written file
         Assert.Contains(".flow-canvas", css);  // the component classes of the editor
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/_framework/blazor.web.js")).StatusCode);
+        // Monaco (the script dialog) is served by the application itself, not from a CDN.
+        foreach (var file in new[] { "/lib/monaco/vs/loader.js", "/lib/monaco/vs/editor/editor.main.js", "/lib/monaco/vs/base/worker/workerMain.js", "/lib/monaco/vs/basic-languages/vb/vb.js", "/js/code-editor.js" })
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(file)).StatusCode);
     }
 
     [Fact]
