@@ -40,6 +40,12 @@ Added Foundation client connector and five node types, refcounted session, keepa
 
 HTTP followed by Folder were implemented and integrated into Host/Flows. Final coordinator Debug/Release builds exit 0 with 0 warnings/errors. Full unfiltered suites each: **421 passed, 0 failed, 1 skipped** (24 HTTP + 34 Folder + 363 existing regressions). HTTP request/response and Folder watch/read/transform/write/move demonstrations are real integration tests. Windows HTTPS file-key import is unsupported; its test is skipped and the host-managed certificate alternative remains unverified. Folder security checks reject traversal/reparse paths but do not eliminate privileged TOCTOU/hard-link attacks. Detailed evidence/gaps in OPENPOINTS. External fixture/config untouched; Event Hub not started.
 
+## Language engine — step 1: named ports and explicit edges (2026-11-14)
+
+Implemented: schema 2 (named input/output ports, edges as components with stable ids, `forward` edge type), single graph resolution for schema 1 and 2, runtime routing through edges with delivery port, explicit `migrate` command with backups and graph-equality check. 16 new tests (loader, routing to named ports, fan-out copies, nine invalid graphs, includes, refused edge types, wire ids, real demo-plant migration with identical QBSharp results). Full suite: **437 passed, 0 failed, 1 skipped** (the same Windows HTTPS skip). Host `migrate` + `demo` verified on a copy of the demo configuration. Plan and decisions: LANGUAGE.md.
+
+Next steps of the language engine, in order: time as an event (logical instant in the envelope, session clock real/simulated, time input, scheduler v1 with the read-compute-update semantics, after confirmation of LANGUAGE.md §4); execution sessions with explicit lifecycle; time participation policy; PySharp and MatSharp script engines via CodeSharp; fluent .NET API. The editor comes after the engine.
+
 ## Later work — not accepted as complete
 
 1. **To do — HTTPS on Windows:** verify a host-managed certificate (loaded programmatically, e.g. PFX with exportable/persisted key) against Schannel with a real handshake test; also test client-certificate handshake. Replace the skipped test only when it passes.

@@ -23,6 +23,26 @@ var mode=args.FirstOrDefault() ?? "validate";
 var path=args.Skip(1).FirstOrDefault(a=>!a.StartsWith("--",StringComparison.Ordinal)) ?? Path.Combine(configRoot,"projects","demo-plant","flow.yaml");
 try
 {
+    if(mode=="migrate")
+    {
+        // Placeholders only discover the included files: no credential is read and nothing resolved is written.
+        var discover=new FlowLoader(Path.Combine(configRoot,"projects"),Path.Combine(configRoot,"secrets"), _=>"migration-placeholder", (_,_)=>Task.FromResult("migration-placeholder"));
+        var original=await discover.LoadAsync(path,stop.Token);
+        var writer=new FlowWriter(Path.Combine(configRoot,"projects"),Path.Combine(configRoot,"backups"));
+        var changed=0;
+        foreach(var file in original.Files)
+        {
+            var document=await writer.ReadAsync(file,stop.Token);
+            if(FlowMigration.ToSchema2(document.Path,document.Text) is not {} migrated) continue;
+            await writer.SaveAsync(document,migrated,stop.Token); changed++;   // conflict check + exact backup of the old bytes
+        }
+        var check=await discover.LoadAsync(path,stop.Token);
+        var before=FlowGraph.Resolve(original).Select(e=>e.Id).Order(StringComparer.Ordinal).ToArray();
+        var after=FlowGraph.Resolve(check).Select(e=>e.Id).Order(StringComparer.Ordinal).ToArray();
+        if(!before.SequenceEqual(after)) throw new InvalidOperationException("Migrated graph differs from the original.");
+        logger.LogInformation("Migrated {Changed} of {Files} files to schema 2; {Edges} edges, same graph as before. Backups in {Backups}.",changed,original.Files.Count,after.Length,Path.Combine(configRoot,"backups"));
+        return 0;
+    }
     var loader=mode=="demo" ? new FlowLoader(Path.Combine(configRoot,"projects"),Path.Combine(configRoot,"secrets"), _=>"demo-placeholder", (_,_)=>Task.FromResult("demo-placeholder")) : new FlowLoader(Path.Combine(configRoot,"projects"),Path.Combine(configRoot,"secrets"));
     if(mode=="demo") logger.LogInformation("Demo mode uses explicit placeholder environment/secret providers; no real credentials are read.");
     var flow=await loader.LoadAsync(path,stop.Token);
@@ -39,7 +59,7 @@ try
     await using var http = new HttpNodeFactory(flow,ConnectorOptions.Http(configuration,configRoot));
     var folder = flow.Nodes.Any(n=>n.Type.StartsWith("folder-",StringComparison.Ordinal)) ? new FolderNodeFactory(flow,ConnectorOptions.Folder(configuration)) : null;
     if(mode=="validate") return 0;
-    if(mode is not ("run" or "demo")) throw new ArgumentException("Usage: validate|run|demo [flow.yaml] [--persist]");
+    if(mode is not ("run" or "demo")) throw new ArgumentException("Usage: validate|run|demo|migrate [flow.yaml] [--persist]");
     var state=args.Contains("--persist") ? Path.Combine(configRoot,"state") : null;
     if(mode=="demo")
     {

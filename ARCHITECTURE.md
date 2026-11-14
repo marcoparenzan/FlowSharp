@@ -1,5 +1,9 @@
 # Architecture — Gate 1 and connectors MQTT, OPC UA, HTTP, Folder
 
+## Graph model: nodes, edges, ports (schema 2)
+
+The language semantics are in LANGUAGE.md; this section is the implementation map. `FlowSharp.Core` defines `NodeDefinition` (with `OutputPorts`/`InputPorts`, defaults `out`/`out1..N` and `in`), `EdgeDefinition` (id, `PortReference` from/to, type, settings, source location) and `FlowDefinition.Edges`. `FlowGraph.Resolve` is the only conversion point: it validates ports and identities and turns schema 1 `Wires` into `forward` edges (`FlowGraph.WireEdgeId`). `FlowLoader` reads schema 1 and 2 (edges namespaced in includes; root schema enforced on included files). `FlowRuntime` builds its routing table, cycle detection and fan-out from the resolved edges only, and stamps `FlowMessage.Port`; non-`forward` edge types fail at start with `EDGE_TYPE`. `FlowMigration` + Host `migrate` rewrite raw YAML from schema 1 to 2 through `FlowWriter`. Edges are routed synchronously at send time; stateful edge plugins (delay, buffer) will need their own worker, which is not built yet.
+
 ## HTTP connector
 
 One HttpNodeFactory per runtime owns embedded Kestrel, request concurrency admission and an ephemeral correlation registry; no HTTP connection definition is required. Default ingress is 127.0.0.1:1880, separate from the future editor listener. Host rejects equal Http:Port and Editor:Port. Routes are literal YAML paths (templates intentionally unsupported); method mismatch returns 405 with Allow, unknown route 404. Content-Type selects JSON/text/binary, with strict JSON/UTF-8 parsing; empty input is binary. Fixed/chunked bodies are streamed within maxBodyBytes, excess yields 413, invalid content 400.
@@ -52,7 +56,7 @@ Receipt ACK follows mailbox acceptance, not downstream completion. Block waits f
 
 ## Layout and dependencies
 
-All solution/project/source files are under `src/`; operational NuGet configuration is under `ops/`; documentation is at the repository root. `Directory.Build.props` redirects bin/obj to `D:\Dev\BuildArtifacts\FlowSharp\<project>`, enables nullable/analyzers/warnings-as-errors, and supplies MIT package metadata. All FlowSharp projects target net11.0 only. QBSharp.Core 0.7.0-alpha.4 remains an unmodified net10 dependency from the local feed.
+All solution/project/source files are under `src/`; operational NuGet configuration is under `ops/`; documentation is at the repository root. `Directory.Build.props` redirects bin/obj to `D:\Dev\BuildArtifacts\FlowSharp\<project>`, enables nullable/analyzers/warnings-as-errors, and supplies MIT package metadata. All FlowSharp projects target net11.0 only. QBSharp.Core 0.7.0-net11-preview.1 comes from the local feed.
 
 - **Core:** immutable message envelopes, payload records, flow/node/connection definitions, source locations, context/node/script contracts. Logging contracts use the shared ASP.NET Core framework; there is no Core web application.
 - **Flows:** YamlDotNet representation-model loader, include resolver, interpolation, sanitized diagnostics, safe display and unexpanded YAML writer.

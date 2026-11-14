@@ -8,7 +8,7 @@ using static FlowSharp.Flows.YamlSupport;
 
 namespace FlowSharp.Flows;
 
-/// <summary>Schema 1 graph loader. Resolved definitions contain credentials; use FlowDisplay for diagnostics/UI.</summary>
+/// <summary>Schema 1 (node wires) and schema 2 (named ports, explicit edges) graph loader. Resolved definitions contain credentials; use FlowDisplay for diagnostics/UI.</summary>
 public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string,string?>? environment = null, Func<string,CancellationToken,Task<string>>? secretReader = null)
 {
     private readonly ConfinedFiles flows = new(flowsRoot);
@@ -23,27 +23,29 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
     };
     private static readonly HashSet<string> ConnectionTypes = new(StringComparer.Ordinal)
     { "mqtt", "amqp", "opcua", "opc-ua", "eventhub", "event-hub", "http", "folder", "websocket", "tcp", "udp" };
-    private static readonly string[] NodeKeys = ["id", "type", "name", "label", "valueFrom", "description", "glob", "roots", "settings", "connection", "topic", "decode", "encode", "qos", "retain", "intervalMs", "publishingIntervalMs", "samplingIntervalMs", "queueSize", "discardOldest", "payload", "properties", "nodeId", "objectId", "methodId", "arguments", "dataType", "valueProperty", "attributeId", "method", "url", "path", "headers", "queue", "exchange", "routingKey", "consumerGroup", "eventHub", "partitionId", "mode", "rules", "property", "value", "delayMs", "scope", "active", "repeat", "once", "outputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params", "route", "maxBodyBytes", "timeoutMs", "maxConcurrency", "statusCode", "contentType", "followRedirects", "maxRedirects", "tls", "root", "pathProperty", "maxBytes", "overwrite", "destination", "destinationProperty", "destinationRoot", "recursive", "debounceMs", "stableMs", "pollMs", "rescanMs", "eventCapacity"];
+    private static readonly string[] NodeKeys = ["id", "type", "name", "label", "valueFrom", "description", "glob", "roots", "settings", "connection", "topic", "decode", "encode", "qos", "retain", "intervalMs", "publishingIntervalMs", "samplingIntervalMs", "queueSize", "discardOldest", "payload", "properties", "nodeId", "objectId", "methodId", "arguments", "dataType", "valueProperty", "attributeId", "method", "url", "path", "headers", "queue", "exchange", "routingKey", "consumerGroup", "eventHub", "partitionId", "mode", "rules", "property", "value", "delayMs", "scope", "active", "repeat", "once", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params", "route", "maxBodyBytes", "timeoutMs", "maxConcurrency", "statusCode", "contentType", "followRedirects", "maxRedirects", "tls", "root", "pathProperty", "maxBytes", "overwrite", "destination", "destinationProperty", "destinationRoot", "recursive", "debounceMs", "stableMs", "pollMs", "rescanMs", "eventCapacity"];
     private static readonly HashSet<string> Structural = new(StringComparer.Ordinal)
-    { "id", "type", "settings", "outputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params" };
+    { "id", "type", "settings", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params" };
 
     private sealed record Value(YamlFile File, YamlNode Node);
     private sealed record Include(Fragment Fragment, string Namespace, Dictionary<string, Value> Overrides);
-    private sealed record Fragment(YamlFile File, Dictionary<string, Value> Own, List<Include> Includes);
+    private sealed record Fragment(YamlFile File, Dictionary<string, Value> Own, List<Include> Includes, int Schema);
     private sealed record PendingNode(NodeDefinition Node, Value? Connection, List<List<Value>> Targets);
+    private sealed record PendingEdge(string Id, string FromNode, string? FromPort, string ToNode, string? ToPort, string Type, JsonObject Settings, Value Source, Value FromValue, Value ToValue);
 
     public async Task<FlowDefinition> LoadAsync(string path, CancellationToken ct = default)
     {
         var active = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         ct.ThrowIfCancellationRequested();
         var file = flows.Resolve(path, null, new(path));
-        var fragment = await ReadAsync(file, 0, active, new(file), ct);
+        var fragment = await ReadAsync(file, 0, active, new(file), ct, null);
         var nodes = new List<PendingNode>();
+        var edges = new List<PendingEdge>();
         var connections = new Dictionary<string, ConnectionDefinition>(StringComparer.Ordinal);
         var files = new List<string>();
         var defaults = Defaults(fragment);
         var rootParameters = await ResolveParametersAsync(defaults, ct);
-        await MergeAsync(fragment, "", new Dictionary<string, Value>(StringComparer.Ordinal), nodes, connections, files, ct);
+        await MergeAsync(fragment, "", new Dictionary<string, Value>(StringComparer.Ordinal), nodes, edges, connections, files, ct);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var n in nodes)
             if (!ids.Add(n.Node.Id)) throw new FlowDiagnosticException(n.Node.Source, "COLLISION", "Duplicate node id.");
@@ -61,10 +63,34 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
         var nameNode = Field(fragment.File.Root, "name");
         var resolver = new Resolver(secrets, defaults, ct, environment, secretReader);
         var flowName = nameNode is null ? Path.GetFileNameWithoutExtension(file) : await resolver.TextAsync(new(fragment.File, nameNode));
-        return new(flowName, nodes.Select(n => n.Node).ToArray(), connections, rootParameters, files.Distinct(active.Comparer).ToArray());
+        var byId = nodes.ToDictionary(n => n.Node.Id, n => n.Node, StringComparer.Ordinal);
+        var edgeDefinitions = new List<EdgeDefinition>();
+        foreach (var e in edges)
+        {
+            if (!ids.Add(e.Id)) throw e.Source.File.Error(e.Source.Node, "COLLISION", "Edge id collides with another node or edge.");
+            if (!byId.TryGetValue(e.FromNode, out var from)) throw e.FromValue.File.Error(e.FromValue.Node, "TARGET", "Edge source node does not exist.");
+            if (!byId.TryGetValue(e.ToNode, out var to)) throw e.ToValue.File.Error(e.ToValue.Node, "TARGET", "Edge target node does not exist.");
+            edgeDefinitions.Add(new EdgeDefinition
+            {
+                Id = e.Id, Type = e.Type, Settings = e.Settings, Source = e.Source.File.At(e.Source.Node),
+                From = new(e.FromNode, PortOf(e.FromPort, from.OutputNames, e.FromValue, "output")),
+                To = new(e.ToNode, PortOf(e.ToPort, to.InputNames, e.ToValue, "input"))
+            });
+        }
+        var definition = new FlowDefinition(flowName, nodes.Select(n => n.Node).ToArray(), connections, rootParameters, files.Distinct(active.Comparer).ToArray()) { Edges = edgeDefinitions };
+        _ = FlowGraph.Resolve(definition);   // the same validation the runtime applies
+        return definition;
     }
 
-    private async Task<Fragment> ReadAsync(string path, int depth, HashSet<string> active, SourceLocation from, CancellationToken ct)
+    // A port may be omitted only when the node has exactly one port of that direction: no implicit matching otherwise.
+    private static string PortOf(string? port, IReadOnlyList<string> names, Value at, string kind)
+    {
+        if (port is null)
+            return names.Count == 1 ? names[0] : throw at.File.Error(at.Node, "PORTS", $"The node has several {kind} ports; name the port.");
+        return names.Contains(port, StringComparer.Ordinal) ? port : throw at.File.Error(at.Node, "PORTS", $"Unknown {kind} port.");
+    }
+
+    private async Task<Fragment> ReadAsync(string path, int depth, HashSet<string> active, SourceLocation from, CancellationToken ct, int? rootSchema)
     {
         ct.ThrowIfCancellationRequested();
         if (depth > 8) throw new FlowDiagnosticException(from, "DEPTH", "Include depth exceeds eight.");
@@ -72,12 +98,18 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
         try
         {
             var f = Parse(path, await ConfinedFiles.ReadAsync(path, from, ct));
-            Keys(f, f.Root, "schema", "name", "description", "include", "params", "connections", "nodes", "ui");
-            var schema = Field(f.Root, "schema");
-            if ((depth == 0 && schema is null) || (schema is not null && String(f, schema) != "1")) throw f.Error(schema ?? f.Root, "SCHEMA", "Expected schema 1.");
+            Keys(f, f.Root, "schema", "name", "description", "include", "params", "connections", "nodes", "edges", "ui");
+            var schemaNode = Field(f.Root, "schema");
+            if (depth == 0 && schemaNode is null) throw f.Error(f.Root, "SCHEMA", "Expected schema 1 or 2.");
+            var schemaText = schemaNode is null ? null : String(f, schemaNode);
+            if (schemaText is not (null or "1" or "2")) throw f.Error(schemaNode, "SCHEMA", "Expected schema 1 or 2.");
+            var schema = schemaText is null ? rootSchema!.Value : int.Parse(schemaText, CultureInfo.InvariantCulture);
+            // Included files follow the root's schema; a fragment may omit it but must not contradict it.
+            if (rootSchema is { } expected && schema != expected) throw f.Error(schemaNode, "SCHEMA", "Included files must use the same schema as the root flow.");
+            if (schema == 1 && Field(f.Root, "edges") is { } legacyEdges) throw f.Error(legacyEdges, "SCHEMA", "Explicit edges require schema 2.");
             if (Field(f.Root, "name") is { } name) _ = String(f, name);
             if (Field(f.Root, "ui") is { } ui) _ = Map(f, ui);
-            var result = new Fragment(f, Params(f, Field(f.Root, "params")), []);
+            var result = new Fragment(f, Params(f, Field(f.Root, "params")), [], schema);
             if (Field(f.Root, "include") is { } includes)
                 foreach (var entry in Sequence(f, includes))
                 {
@@ -96,7 +128,7 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
                         overrides = Params(f, Field(map, "params"));
                     }
                     var childPath = flows.Resolve(relative, Path.GetDirectoryName(path), f.At(entry));
-                    var child = await ReadAsync(childPath, depth + 1, active, f.At(entry), ct);
+                    var child = await ReadAsync(childPath, depth + 1, active, f.At(entry), ct, schema);
                     result.Includes.Add(new(child, ns, overrides));
                 }
             return result;
@@ -122,7 +154,7 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
     }
     private async Task<JsonObject> ResolveParametersAsync(Dictionary<string, Value> scope, CancellationToken ct) => await new Resolver(secrets, scope, ct, environment, secretReader).ParametersAsync();
 
-    private async Task MergeAsync(Fragment fragment, string ns, Dictionary<string, Value> inherited, List<PendingNode> nodes, Dictionary<string, ConnectionDefinition> connections, List<string> files, CancellationToken ct, Dictionary<string, string>? ancestorNodes = null, Dictionary<string, string>? ancestorConnections = null)
+    private async Task MergeAsync(Fragment fragment, string ns, Dictionary<string, Value> inherited, List<PendingNode> nodes, List<PendingEdge> edges, Dictionary<string, ConnectionDefinition> connections, List<string> files, CancellationToken ct, Dictionary<string, string>? ancestorNodes = null, Dictionary<string, string>? ancestorConnections = null)
     {
         var f = fragment.File;
         var nodeReferences = new Dictionary<string, string>(ancestorNodes ?? [], StringComparer.Ordinal);
@@ -136,7 +168,7 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
         foreach (var i in fragment.Includes)
         {
             var childScope = new Dictionary<string, Value>(i.Overrides, StringComparer.Ordinal); Overlay(childScope, childInherited);
-            await MergeAsync(i.Fragment, Prefix(ns, i.Namespace), childScope, nodes, connections, files, ct, nodeReferences, connectionReferences);
+            await MergeAsync(i.Fragment, Prefix(ns, i.Namespace), childScope, nodes, edges, connections, files, ct, nodeReferences, connectionReferences);
         }
         var resolver = new Resolver(secrets, scope, ct, environment, secretReader);
         if (Field(f.Root, "connections") is { } connectionNode)
@@ -162,6 +194,7 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
                 ValidateSettings(f, map, settings);
                 if (!connections.TryAdd(key, new(key, type, settings, f.At(pair.Key)))) throw f.Error(pair.Key, "COLLISION", "Duplicate connection name.");
             }
+        await EdgesAsync(fragment, ns, nodeReferences, resolver, edges);
         if (Field(f.Root, "nodes") is not { } nodeList) return;
         foreach (var raw in Sequence(f, nodeList))
         {
@@ -194,7 +227,20 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
             }
             else if (new[] { "mqtt-", "amqp-", "opc-", "opcua-", "eventhub-", "event-hub-" }.Any(prefix => type.StartsWith(prefix, StringComparison.Ordinal)))
                 throw f.Error(m, "CONNECTION", "Connector requires a connection.");
-            var outputs = (int)Positive(f, Field(m, "outputs"), 1, 1024);
+            IReadOnlyList<string>? outputNames = null, inputNames = null;
+            int outputs;
+            if (Field(m, "outputs") is YamlSequenceNode outputList)
+            {
+                if (fragment.Schema != 2) throw f.Error(outputList, "SCHEMA", "Named output ports require schema 2.");
+                outputNames = PortNames(f, outputList); outputs = outputNames.Count;
+            }
+            else outputs = (int)Positive(f, Field(m, "outputs"), 1, 1024);
+            if (Field(m, "inputs") is { } inputList)
+            {
+                if (fragment.Schema != 2) throw f.Error(inputList, "SCHEMA", "Named input ports require schema 2.");
+                inputNames = PortNames(f, Sequence(f, inputList));
+            }
+            if (fragment.Schema == 2 && Field(m, "wires") is { } schema2Wires) throw f.Error(schema2Wires, "SCHEMA", "Schema 2 connects nodes with explicit edges, not wires.");
             var wires = new List<IReadOnlyList<string>>(); var targets = new List<List<Value>>();
             if (Field(m, "wires") is { } wireNode)
             {
@@ -242,11 +288,60 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
             nodes.Add(new(new NodeDefinition
             {
                 Id = Prefix(ns, localId), Type = type, Source = f.At(m), CodeSource = codeSource, Code = code,
-                Language = language, Outputs = outputs, Wires = wires, Settings = settings,
+                Language = language, Outputs = outputs, OutputPorts = outputNames, InputPorts = inputNames, Wires = wires, Settings = settings,
                 Parameters = await nr.ParametersAsync(), Limits = limits, MailboxCapacity = capacity,
                 MailboxPolicy = policy == "block" ? MailboxPolicy.Block : MailboxPolicy.DropOldest
             }, connection, targets));
         }
+    }
+
+    private static IReadOnlyList<string> PortNames(YamlFile f, YamlSequenceNode list)
+    {
+        var names = new List<string>();
+        foreach (var item in list)
+        {
+            var name = String(f, item);
+            if (!Identifier(name, false) || name.Contains('.')) throw f.Error(item, "SCHEMA", "Invalid port name.");
+            if (names.Contains(name, StringComparer.Ordinal)) throw f.Error(item, "PORTS", "Duplicate port name.");
+            names.Add(name);
+        }
+        if (names.Count == 0) throw f.Error(list, "PORTS", "A port list cannot be empty.");
+        return names;
+    }
+
+    private static async Task EdgesAsync(Fragment fragment, string ns, Dictionary<string, string> nodeReferences, Resolver resolver, List<PendingEdge> edges)
+    {
+        var f = fragment.File;
+        if (Field(f.Root, "edges") is not { } edgeList) return;
+        foreach (var raw in Sequence(f, edgeList))
+        {
+            var m = Map(f, raw); Keys(f, m, "id", "from", "to", "type", "settings", "description", "ui");
+            var localId = Required(f, m, "id");
+            if (!Identifier(localId, true)) throw f.Error(Field(m, "id"), "SCHEMA", "Invalid edge id.");
+            var fromNode = Field(m, "from") ?? throw f.Error(m, "SCHEMA", "Missing required field: from.");
+            var toNode = Field(m, "to") ?? throw f.Error(m, "SCHEMA", "Missing required field: to.");
+            var (fromId, fromPort) = Endpoint(f, fromNode, nodeReferences);
+            var (toId, toPort) = Endpoint(f, toNode, nodeReferences);
+            var type = Field(m, "type") is { } typeNode ? String(f, typeNode) : "forward";
+            var settings = Field(m, "settings") is { } s ? (JsonObject)(await resolver.ConvertAsync(new(f, Map(f, s))))! : new JsonObject();
+            if (Field(m, "ui") is { } ui) _ = Map(f, ui);
+            edges.Add(new(Prefix(ns, localId), fromId, fromPort, toId, toPort, type, settings, new(f, m), new(f, fromNode), new(f, toNode)));
+        }
+    }
+
+    // An endpoint is a node id (its only port) or {node: id, port: name}. Node ids may contain dots, so "node.port" strings are not used.
+    private static (string Node, string? Port) Endpoint(YamlFile f, YamlNode node, Dictionary<string, string> nodeReferences)
+    {
+        string id; string? port = null;
+        if (node is YamlScalarNode) id = String(f, node);
+        else
+        {
+            var m = Map(f, node); Keys(f, m, "node", "port");
+            id = Required(f, m, "node");
+            if (Field(m, "port") is { } p) port = String(f, p);
+        }
+        if (!Identifier(id, true)) throw f.Error(node, "SCHEMA", "Invalid edge endpoint.");
+        return (nodeReferences.GetValueOrDefault(id, id), port);
     }
 
     private static void ValidateHttpCredentials(YamlFile file,YamlMappingNode map,Dictionary<string,Value> scope)

@@ -1,5 +1,13 @@
 # Open points
 
+## Language engine step 1 (2026-11-14)
+
+- Edge behaviours: only `forward` exists. Other types load and then fail at start (`EDGE_TYPE`). Stateful edges (delay, buffer, filter) need their own worker/state; not designed yet.
+- Migrated flows keep port names `out1`..`outN`; meaningful names must be set by hand or later in the editor.
+- `migrate` loses YAML comments (writer limit). The external demo-plant fixture was **not** migrated; tests and the Host smoke used copies under BuildArtifacts.
+- Time semantics (LANGUAGE.md §4) await the author's confirmation of the wording before implementation.
+- Scripts still address outputs by index (`Send(1, msg)`); `Send("name", msg)` is not implemented.
+
 ## Independent re-verification (2026-11-14)
 
 Debug and Release builds: 0 warnings/errors. Release suites: all pass (HTTP 24+1 skipped, Folder 34, MQTT 221, OPC UA 25, Core 101, Spike 16). Debug: **flaky OPC UA test** `FoundationTests.Untrusted_server_rejected_by_default_and_recorded_only_in_temp_pki` failed in 3 of 5 runs (`Assert.NotEmpty` on the client PKI `rejected` folder: the rejected certificate is not always written before the assertion, probably a race). Unrelated to HTTP/Folder; root cause not investigated. TRX: BuildArtifacts/FlowSharp/test-results/verify-{Debug|Release}.

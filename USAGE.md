@@ -2,7 +2,19 @@
 
 ## Installation
 
-Prerequisites: Windows with .NET SDK 11, and `QBSharp.Core 0.7.0-alpha.4` in `D:\Dev\NuGetLocalFeed`. No global tools, brokers, Node.js or editor are required for Gate 1.
+Prerequisites: Windows with .NET SDK 11, and `QBSharp.Core 0.7.0-net11-preview.1` in `D:\Dev\NuGetLocalFeed`. No global tools, brokers, Node.js or editor are required.
+
+## Writing flows: schema 2 and migration
+
+New flows use `schema: 2`: nodes declare named ports (`inputs: [a, b]`, `outputs: [hot, cold]`) and every link is an explicit edge with its own id (`edges: [{ id: e1, from: src, to: { node: mix, port: a } }]`). See [LANGUAGE.md](LANGUAGE.md) for the rules and a complete example. Schema 1 files with `wires:` keep working.
+
+To convert a schema 1 flow and all its included files:
+
+```powershell
+dotnet run --project src/FlowSharp.Host -c Release -- migrate path\to\flow.yaml
+```
+
+The path is relative to `<config>/projects` (default: the demo-plant flow). Each changed file is saved atomically with a backup of the old bytes in `<config>/backups`; the command reloads the flow and fails if the graph (the set of edge ids) changed. No credential is read. YAML comments are lost, as with every writer save. Run it on a copy first if you want to compare.
 
 Task 2.6 security/protocol verification: `dotnet test src/FlowSharp.Mqtt.Tests/FlowSharp.Mqtt.Tests.csproj -c Release --filter "FullyQualifiedName~Connect_options_observed_on_wire|FullyQualifiedName~Lwt_from_actual_adapter|FullyQualifiedName~Tls_|FullyQualifiedName~Rejected_connect_subscribe"`. These ten cases start temporary MQTTnet brokers on loopback and generate temporary test certificates; no broker installation or certificate trust-store installation is required. Production TLS uses `caFile`, `clientCertificateFile` (PKCS#12) and an env/secret reference for its password. Never disable hostname verification to fix a certificate mismatch.
 

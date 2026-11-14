@@ -15,7 +15,9 @@ public sealed class FlowRuntime : IAsyncDisposable
     private readonly Func<INodeContext, INode?>? _factory;
     private readonly int _maxHops;
     private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
-    private readonly HashSet<(string Source,string Target)> _cyclicEdges = [];
+    private readonly HashSet<string> _cyclicEdges = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Node, string Port), List<EdgeDefinition>> _routes = new();
+    private readonly Dictionary<string, List<string>> _successors = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly object _completionLock = new();
@@ -85,15 +87,21 @@ public sealed class FlowRuntime : IAsyncDisposable
                 var context = new RuntimeContext(this, definition, new(nodeContext, flowContext, globalContext), _logs.CreateLogger("FlowSharp.Node"));
                 _slots.Add(definition.Id, new Slot(definition, context));
             }
-            foreach (var slot in _slots.Values)
+            // Every flow runs as nodes + edges, whether it was written with explicit edges or with wires.
+            foreach (var edge in FlowGraph.Resolve(_flow))
             {
-                foreach (var target in slot.Definition.Wires.SelectMany(x => x))
-                    if (!_slots.ContainsKey(target)) throw new ArgumentException("Wire references an unknown node.");
-                slot.Node = _factory?.Invoke(slot.Context) ?? await CreateNodeAsync(slot.Context, ct);
+                if (!edge.Type.Equals("forward", StringComparison.Ordinal))
+                    throw new FlowDiagnosticException(edge.Source, "EDGE_TYPE", $"Unsupported edge type '{edge.Type}'; only 'forward' is implemented.");
+                var key = (edge.From.Node, edge.From.Port);
+                if (!_routes.TryGetValue(key, out var list)) _routes[key] = list = [];
+                list.Add(edge);
+                if (!_successors.TryGetValue(edge.From.Node, out var next)) _successors[edge.From.Node] = next = [];
+                next.Add(edge.To.Node);
             }
-            foreach (var source in _slots.Values)
-                foreach (var target in source.Definition.Wires.SelectMany(x => x))
-                    if (Reaches(target, source.Definition.Id, [])) _cyclicEdges.Add((source.Definition.Id, target));
+            foreach (var slot in _slots.Values)
+                slot.Node = _factory?.Invoke(slot.Context) ?? await CreateNodeAsync(slot.Context, ct);
+            foreach (var edge in _routes.Values.SelectMany(x => x))
+                if (Reaches(edge.To.Node, edge.From.Node, [])) _cyclicEdges.Add(edge.Id);
             _started = true;
             foreach (var slot in _slots.Values) slot.Worker = WorkAsync(slot);
             foreach (var slot in _slots.Values.OrderBy(s => s.Node!.IsSource)) await slot.Node!.StartAsync(ct);
@@ -105,7 +113,7 @@ public sealed class FlowRuntime : IAsyncDisposable
     {
         if (from == target) return true;
         if (!seen.Add(from)) return false;
-        return _slots[from].Definition.Wires.SelectMany(x => x).Any(next => Reaches(next, target, seen));
+        return _successors.TryGetValue(from, out var next) && next.Any(n => Reaches(n, target, seen));
     }
 
     private ContextStore MakeStore(string directory, string name) => _stateRoot is null ? new() :
@@ -179,10 +187,11 @@ public sealed class FlowRuntime : IAsyncDisposable
     {
         if (port < 0 || port >= source.Outputs) throw new RouteException("INVALID_PORT");
         if (message.Hops >= _maxHops) throw new RouteException("MAX_HOPS");
-        if (port >= source.Wires.Count) return;
+        if (!_routes.TryGetValue((source.Id, source.OutputNames[port]), out var edges)) return;
         // Clone every branch before waiting on any mailbox: mutations after Send begins cannot leak to later branches.
-        var deliveries = source.Wires[port].Select(id => (_slots[id], message.DeepClone() with { Hops = message.Hops + 1 })).ToArray();
-        foreach (var (slot, owned) in deliveries) await EnqueueAsync(slot, owned, ct, _cyclicEdges.Contains((source.Id,slot.Definition.Id)));
+        // A forward edge delivers the message unchanged to its target input port, in edge order.
+        var deliveries = edges.Select(e => (e, _slots[e.To.Node], message.DeepClone() with { Hops = message.Hops + 1, Port = e.To.Port })).ToArray();
+        foreach (var (edge, slot, owned) in deliveries) await EnqueueAsync(slot, owned, ct, _cyclicEdges.Contains(edge.Id));
     }
 
     private async Task WorkAsync(Slot slot)

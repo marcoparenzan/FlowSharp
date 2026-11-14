@@ -25,6 +25,13 @@ public sealed record NodeDefinition
     public string Language { get; init; } = "qbsharp";
     public ScriptLimits Limits { get; init; } = new();
     public int Outputs { get; init; } = 1;
+    /// <summary>Named output ports, in port-index order. Null means the default names (<c>out</c>, or <c>out1</c>..<c>outN</c>).</summary>
+    public IReadOnlyList<string>? OutputPorts { get; init; }
+    /// <summary>Named data input ports. Null means one input called <c>in</c>. The time input is reserved and not listed here.</summary>
+    public IReadOnlyList<string>? InputPorts { get; init; }
+    public IReadOnlyList<string> OutputNames => OutputPorts ?? FlowGraph.DefaultOutputs(Outputs);
+    public IReadOnlyList<string> InputNames => InputPorts ?? FlowGraph.DefaultInputs;
+    /// <summary>Schema 1 shorthand: per output port, the target node ids. <see cref="FlowGraph.Resolve"/> turns it into forward edges.</summary>
     public IReadOnlyList<IReadOnlyList<string>> Wires { get; init; } = [];
     public JsonObject Settings { get; init; } = new();
     public JsonObject Parameters { get; init; } = new();
@@ -32,7 +39,99 @@ public sealed record NodeDefinition
     public MailboxPolicy MailboxPolicy { get; init; } = MailboxPolicy.Block;
 }
 public sealed record ConnectionDefinition(string Name, string Type, JsonObject Settings, SourceLocation Source);
-public sealed record FlowDefinition(string Name, IReadOnlyList<NodeDefinition> Nodes, IReadOnlyDictionary<string, ConnectionDefinition> Connections, JsonObject Parameters, IReadOnlyList<string> Files);
+/// <summary>A node port, by node id and port name.</summary>
+public sealed record PortReference(string Node, string Port)
+{
+    public override string ToString() => Node + "." + Port;
+}
+/// <summary>
+/// An edge is a component: stable identity, one data input (<see cref="From"/>, a node output) and one data output
+/// (<see cref="To"/>, a node input), a behaviour type and configuration. Data links always alternate node output -> edge -> node input.
+/// </summary>
+public sealed record EdgeDefinition
+{
+    public required string Id { get; init; }
+    public required PortReference From { get; init; }
+    public required PortReference To { get; init; }
+    /// <summary>Behaviour plugin. <c>forward</c> (pass the message on unchanged) is the only one implemented.</summary>
+    public string Type { get; init; } = "forward";
+    public JsonObject Settings { get; init; } = new();
+    public SourceLocation Source { get; init; } = new("<memory>");
+}
+public sealed record FlowDefinition(string Name, IReadOnlyList<NodeDefinition> Nodes, IReadOnlyDictionary<string, ConnectionDefinition> Connections, JsonObject Parameters, IReadOnlyList<string> Files)
+{
+    /// <summary>Explicit edges (schema 2). Empty for schema 1 flows, whose node <see cref="NodeDefinition.Wires"/> are resolved instead.</summary>
+    public IReadOnlyList<EdgeDefinition> Edges { get; init; } = [];
+}
+
+/// <summary>The one place where the graph is made explicit: every flow, whatever its source, executes as nodes + edges.</summary>
+public static class FlowGraph
+{
+    public static IReadOnlyList<string> DefaultInputs { get; } = ["in"];
+    public static IReadOnlyList<string> DefaultOutputs(int count) =>
+        count == 1 ? ["out"] : Enumerable.Range(1, Math.Max(count, 0)).Select(i => "out" + i).ToArray();
+
+    /// <summary>
+    /// Returns the flow's edges, validated. A flow uses either explicit <see cref="FlowDefinition.Edges"/> or node
+    /// <see cref="NodeDefinition.Wires"/>, never both. Wires become <c>forward</c> edges with ids from <see cref="WireEdgeId"/>, in wire order.
+    /// </summary>
+    public static IReadOnlyList<EdgeDefinition> Resolve(FlowDefinition flow)
+    {
+        var nodes = new Dictionary<string, NodeDefinition>(StringComparer.Ordinal);
+        foreach (var node in flow.Nodes)
+        {
+            if (!nodes.TryAdd(node.Id, node)) throw new FlowDiagnosticException(node.Source, "COLLISION", "Duplicate node id.");
+            Unique(node.OutputNames, node.Source, "output");
+            Unique(node.InputNames, node.Source, "input");
+            if (node.OutputNames.Count != node.Outputs) throw new FlowDiagnosticException(node.Source, "PORTS", "Output port names must match the output count.");
+        }
+        var wired = flow.Nodes.Where(n => n.Wires.Any(p => p.Count > 0)).ToArray();
+        if (flow.Edges.Count > 0 && wired.Length > 0) throw new FlowDiagnosticException(wired[0].Source, "EDGES", "A flow uses either explicit edges or wires, not both.");
+        var edges = flow.Edges.Count > 0 ? flow.Edges : FromWires(flow.Nodes, nodes);
+        var ids = new HashSet<string>(nodes.Keys, StringComparer.Ordinal);
+        foreach (var edge in edges)
+        {
+            if (!ids.Add(edge.Id)) throw new FlowDiagnosticException(edge.Source, "COLLISION", "Edge id collides with another node or edge.");
+            if (!nodes.TryGetValue(edge.From.Node, out var from)) throw new FlowDiagnosticException(edge.Source, "TARGET", "Edge source node does not exist.");
+            if (!nodes.TryGetValue(edge.To.Node, out var to)) throw new FlowDiagnosticException(edge.Source, "TARGET", "Edge target node does not exist.");
+            if (!from.OutputNames.Contains(edge.From.Port, StringComparer.Ordinal)) throw new FlowDiagnosticException(edge.Source, "PORTS", "Edge source port is not an output of its node.");
+            if (!to.InputNames.Contains(edge.To.Port, StringComparer.Ordinal)) throw new FlowDiagnosticException(edge.Source, "PORTS", "Edge target port is not an input of its node.");
+        }
+        return edges;
+    }
+
+    private static List<EdgeDefinition> FromWires(IReadOnlyList<NodeDefinition> list, Dictionary<string, NodeDefinition> nodes)
+    {
+        var result = new List<EdgeDefinition>();
+        foreach (var node in list)
+            for (var p = 0; p < node.Wires.Count; p++)
+            {
+                if (p >= node.Outputs) throw new FlowDiagnosticException(node.Source, "PORTS", "Wires must contain one list per output port.");
+                var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var target in node.Wires[p])
+                {
+                    if (!nodes.TryGetValue(target, out var to)) throw new FlowDiagnosticException(node.Source, "TARGET", "Wire target does not exist.");
+                    var input = to.InputNames[0];
+                    var n = seen[target] = seen.GetValueOrDefault(target) + 1;
+                    var id = WireEdgeId(node.Id, node.OutputNames[p], target, input, n);
+                    result.Add(new EdgeDefinition { Id = id, From = new(node.Id, node.OutputNames[p]), To = new(target, input), Source = node.Source });
+                }
+            }
+        return result;
+    }
+
+    /// <summary>Id of the edge made from a wire: <c>source.port--target.input</c>, plus <c>.n</c> for the n-th repeat (n &gt; 1). Valid as a YAML id, so migration keeps it.</summary>
+    public static string WireEdgeId(string source, string port, string target, string input, int occurrence = 1) =>
+        $"{source}.{port}--{target}.{input}" + (occurrence > 1 ? "." + occurrence : "");
+
+    private static void Unique(IReadOnlyList<string> names, SourceLocation source, string kind)
+    {
+        if (names.Count == 0 && kind == "input") throw new FlowDiagnosticException(source, "PORTS", "A node needs at least one input port.");
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var name in names)
+            if (string.IsNullOrWhiteSpace(name) || !set.Add(name)) throw new FlowDiagnosticException(source, "PORTS", $"Duplicate or empty {kind} port name.");
+    }
+}
 
 public abstract record Payload;
 public sealed record JsonPayload(JsonNode? Value) : Payload;
@@ -48,6 +147,8 @@ public sealed record FlowMessage
     public JsonObject Properties { get; init; } = new();
     public int Hops { get; init; }
     public MessageError? Error { get; init; }
+    /// <summary>The input port the message was delivered to (set by the runtime from the edge). Null for direct injection.</summary>
+    public string? Port { get; init; }
     public FlowMessage DeepClone() => this with
     {
         Payload = Payload switch { JsonPayload j => new JsonPayload(j.Value?.DeepClone()), BinaryPayload b => b, TextPayload t => t, _ => throw new NotSupportedException() },

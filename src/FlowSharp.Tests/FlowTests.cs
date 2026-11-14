@@ -94,7 +94,7 @@ public sealed class FlowTests : IDisposable
 
     [Theory]
     [InlineData("nodes: []", "SCHEMA")]
-    [InlineData("schema: 2", "SCHEMA")]
+    [InlineData("schema: 3", "SCHEMA")]   // schema 2 is valid since named ports/explicit edges
     [InlineData("schema: 1\nwrong: true", "SCHEMA")]
     [InlineData("schema: 1\nnodes: {}", "SCHEMA")]
     [InlineData("schema: 1\nparams: []", "SCHEMA")]
