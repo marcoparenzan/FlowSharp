@@ -137,6 +137,30 @@ nodes:
 - **Contrast with the session pause**: pausing the clock freezes logical time, so the pause is *not* in the `Interval` and `Resumed` stays false; disabling a component lets logical time run, so the gap *is* in the `Interval` and `Resumed` is true.
 - The real-clock loop now stays alive when nothing is scheduled (until stop) and is woken when something is scheduled, so a re-enabled component is picked up.
 
+### Activation model: reacting, evolving with time, and the instant (verified against the code, 2026-11-14)
+
+A flow has **one clock** per session (§ Session clock); it cannot be absent. What differs between nodes is *what wakes them*:
+
+| kind | woken by | what it does | in the code |
+|---|---|---|---|
+| **event-driven** (script, connectors, debug, inject, catch...) | a message on an input port | processes it, possibly sends | bounded `Mailbox` + one sequential worker per node; `OnMessageAsync` |
+| **time-driven** (`pid`, `first-order`, `script-step`) | the clock reaching an instant it asked for (period, `NextIn`, first activation) | freeze, compute, update, send (§ above); runs **whether or not anything arrived** | `IStepComponent`, input latches, `_schedule` priority queue |
+
+- **The wire holds nothing.** A node is a generic slot: an input mailbox, an output side, and a plugin with the logic (no plugin: it forwards). `Send(port)` looks up the edges leaving that output (`_routes`), clones the message once per edge and puts it in the **mailbox of the target node, already addressed to the target input port** (`FlowRuntime.SendAsync`). Outputs have no queue of their own; the queues are the input mailboxes.
+- **Nobody polls.** A message is delivered when it is sent; the clock wakes only the nodes that scheduled an instant. Observable behaviour equals "at every tick, look for messages", without a tick resolution and without idle CPU. When nothing is scheduled and no mailbox holds a message, the real-time loop sleeps until something is scheduled (`Wake`).
+- **An instant, in simulation**: `AdvanceAsync` takes the next scheduled instant, runs the due step components (freeze/compute/update/send), then `DrainAsync`: a counter of messages accepted but not yet handled (`AddPending`/`CompletePending`) must reach zero before the next instant. So all event-driven consequences of an instant (including chains of nodes) finish before time moves on. Different nodes work in parallel inside that wait; each node is sequential. The *result* is independent of speed; the interleaving of independent nodes (for example the order of two debug traces in the same instant) is not specified.
+- **Event and time together**: a time-driven node receives messages as **latched inputs** (the last per port); it does not react to them. They are read at its next activation (after the freeze). So today a node is either reactive or temporal, not both: a PID "reacts" to a new setpoint only by reading it at its next period. A node that both reacts to a message *and* has its own period needs the common event type listed in §3 (open).
+- **Zero-delay loops**: between event-driven nodes they are bounded by the hop limit (`MAX_HOPS`) and by cycle back-pressure on cyclic edges; between time-driven nodes they cannot form (one-step delay, above).
+
+### State persistence (design, not implemented)
+
+What exists: the state of a time-driven component is JSON owned by the execution (`step.State`), and the logical time and the schedule are in the runtime. What does **not** exist: saving the mailboxes, loading anything, and the next wake-up instant is private (`TryPeekNext`).
+
+Proposal, to be agreed before coding:
+1. An optional interface for nodes (`SaveState` returning JSON, `LoadState`), for event-driven nodes that keep state (scripts with workspace, counters...). Edges have no state and need nothing.
+2. A **session snapshot** taken at quiescence (between instants, after `DrainAsync`): logical time, scheduled instants, per-node state and latches, **the contents of the input mailboxes** (messages are JSON/text/binary payloads plus properties, so they are serialisable), session state. At quiescence the mailboxes are normally empty, which keeps the snapshot small and consistent.
+3. Expose the **next due instant** (and "nothing is due") so that a host can save, stop the process and be woken by an external timer or event; on wake it loads the snapshot, processes the instant and saves again. `TimeEvent.Resumed` already tells a component that a gap happened.
+4. Limits to state in advance: connectors (open sockets, MQTT sessions) are not part of a snapshot and are re-created; `inject.intervalMs` and connector timers use the machine clock, so they do not sleep with the session (§ Still open).
 ### Still open
 
 - Subgraph participation changed at runtime (only components can be toggled at runtime; subgraphs are set in the YAML, flow or session).
