@@ -1,5 +1,19 @@
 # Roadmap
 
+## Web editor and embedded mode (2026-11-14, branch `web-editor`, not pushed)
+
+Implemented: `FlowSharp.Editor`, `FlowSharp.Web` (Development and Embedded modes), tests and a real-browser check. Chosen without discussion (the user was away), to be reviewed:
+
+- Plain Blazor Server + SVG/HTML canvas, own small JS; no Tailwind/CDN, no Monaco (textareas), no third-party graph library.
+- A project is a folder with `flow.yaml`; only the root file is edited visually, includes show as blocks and are edited in the YAML tab.
+- Editing the YAML tree loses comments on save (a backup of the old file is kept).
+- No authentication. Development is loopback-only; Embedded is open on whatever interface `--urls` gives, read-only by default.
+- `ConnectorOptions` is copied from the console host; `FlowSharp.Host` does not use `FlowSharp.Web`/`FlowSessionManager`. To unify later.
+- Embedded read-only dashboard shows no payloads by default.
+
+Verified: 599 tests pass (1 skipped); editor e2e in headless Edge 14/14 (screenshots viewed); Embedded checked with a real server and Edge screenshot, `/healthz` 200 and `/api/projects` 404.
+Not verified: drag-and-drop from the palette (click-to-add is tested), other browsers, touch input, Raspberry/linux-arm64, large flows (performance), concurrent editors on one project beyond the Save conflict check.
+
 ## Language engine step 5 — numeric periodic scripts implemented (2026-11-14)
 
 Implemented script-step YAML with periodMs/state, shared binding validation and an optional production factory for PySharp/MatSharp/QBSharp CodeSharp adapters. Runtime remains interpreter-independent; event scripts and schema 1/2 regressions remain unchanged. State and outputs use finite numeric scalars; declared state is restored every activation, outputs cannot silently replay.

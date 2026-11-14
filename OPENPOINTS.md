@@ -1,5 +1,19 @@
 # Open points
 
+## Web editor and embedded mode (2026-11-14, branch `web-editor`, not pushed)
+
+Implemented: `FlowSharp.Editor`, `FlowSharp.Web` (Development and Embedded modes), tests and a real-browser check. Chosen without discussion (the user was away), to be reviewed:
+
+- Plain Blazor Server + SVG/HTML canvas, own small JS; no Tailwind/CDN, no Monaco (textareas), no third-party graph library.
+- A project is a folder with `flow.yaml`; only the root file is edited visually, includes show as blocks and are edited in the YAML tab.
+- Editing the YAML tree loses comments on save (a backup of the old file is kept).
+- No authentication. Development is loopback-only; Embedded is open on whatever interface `--urls` gives, read-only by default.
+- `ConnectorOptions` is copied from the console host; `FlowSharp.Host` does not use `FlowSharp.Web`/`FlowSessionManager`. To unify later.
+- Embedded read-only dashboard shows no payloads by default.
+
+Verified: 599 tests pass (1 skipped); editor e2e in headless Edge 14/14 (screenshots viewed); Embedded checked with a real server and Edge screenshot, `/healthz` 200 and `/api/projects` 404.
+Not verified: drag-and-drop from the palette (click-to-add is tested), other browsers, touch input, Raspberry/linux-arm64, large flows (performance), concurrent editors on one project beyond the Save conflict check.
+
 ## Step 5 numeric-script closure (2026-11-14)
 
 YAML script-step, production language factory and shared numeric binding validation are implemented. Debug and Release full builds: 0 warnings/errors; unfiltered suites each: **510 passed, 0 failed, 1 known HTTPS skip**. This adds 41 tests above the 469 baseline. Final preview.7 TRX: BuildArtifacts/FlowSharp/test-results/step5-preview7-{debug,release}; every run logged through Log-TestRun.ps1. Local-only restore with ops/NuGet.Config was reconfirmed. Source version is 0.2.0-net11-preview.7; no package was packed. No new failures in this YAML increment.

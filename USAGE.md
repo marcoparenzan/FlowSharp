@@ -8,6 +8,30 @@ Prerequisites: Windows with .NET SDK 11, and `QBSharp.Core 0.7.0-net11-preview.1
 
 [samples/README.md](samples/README.md) explains six runnable flows and how to run them (`dotnet run --project samples/Runner -c Release -- samples/projects/hello/flow.yaml`). The samples folder is laid out like a configuration, so `FLOWSHARP_CONFIG=<repo>\samples` lets the host `validate` them.
 
+## Visual editor and dashboard (FlowSharp.Web)
+
+One Blazor application, two modes (`FlowSharp:Mode`).
+
+**Development: open a project, edit, run.**
+
+```
+dotnet run --project src/FlowSharp.Web
+```
+
+Open http://localhost:5180. Projects are folders `<ConfigRoot>/projects/<name>/flow.yaml` (ConfigRoot: `--FlowSharp:ConfigRoot=...`, or `FLOWSHARP_CONFIG`, or `D:\Configurations\FlowSharp`). Try it with a copy of `samples/projects/hello` as project `demo`.
+Drag from an output port (right) to an input port (left) to connect; click a palette item to add a node; Delete removes the selection; undo/redo, zoom (wheel), Fit/Reset; the YAML tab shows and edits the whole file. Save writes `flow.yaml` and keeps the previous file in `backups/`; if the file changed on disk meanwhile, Save refuses. Run starts a session on a simulated (steppable) or real clock; the session panel shows state, trace and Pause/Resume/Step/Stop.
+It only listens on loopback (it can write files and run scripts); `--FlowSharp:AllowRemote=true` lifts that, at your own risk: there is no authentication.
+
+**Embedded: a fixed project on a device (Node-RED style).**
+
+```
+dotnet run --project src/FlowSharp.Web -- --FlowSharp:Mode=Embedded --FlowSharp:Project=demo --urls http://0.0.0.0:5180
+```
+
+The project starts with the application on the real clock. The page is a read-only dashboard (state, nodes, message trace); `/healthz` is 200 only while the session is Running (use it for systemd/Docker); `/api/status` is JSON. Payloads are hidden unless `--FlowSharp:ShowPayloads=true`; `--FlowSharp:AllowControl=true` adds Pause/Resume/Stop. There is no editor and no `/api/projects` in this mode.
+
+Browser check of the editor (needs Edge/Chrome, nothing is installed): `dotnet build src/FlowSharp.Web; pwsh src/FlowSharp.Web/js-tests/run-editor-e2e.ps1`.
+
 ## Numeric script steps (embedding library)
 
 Use the optional FlowSharp.Scripting.CodeSharp project, targeting net11.0, with these packages in D:\Dev\NuGetLocalFeed: CodeSharp 0.1.0-net11-preview.1, PySharp.CodeSharp and MatSharp.CodeSharp 0.1.0-net11-preview.1, QBSharp.CodeSharp 0.7.0-net11-preview.2 and their interpreter dependencies. No global installation is required. The Host uses this factory: `validate` creates every `script-step` node to check its language, period, state and bindings, and `run` executes them on the real clock. Library users opt in with the embedding API below.

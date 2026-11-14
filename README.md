@@ -15,6 +15,10 @@ A .NET 11 graph programming language and embeddable runtime: stateful components
 
 Six small flows that run with no broker, no server and no credentials are in [samples/](samples/README.md): hello, named ports, error handling with `catch`, a PID loop on a simulated clock, time participation, and the same loop with a Python controller and a MATLAB plant. A runner executes them on a simulated clock and prints what the debug nodes receive; the tests keep them working.
 
+## Visual editor
+
+`FlowSharp.Web` is a Blazor visual editor with two modes: *Development* (open a project, edit the graph, run it) and *Embedded* (a fixed project running on a device, read-only dashboard, `/healthz`). See [USAGE.md](USAGE.md#visual-editor-and-dashboard-flowsharp-web).
+
 ## Install and run
 
 See [USAGE.md](USAGE.md), which starts with installation and prerequisites. From this folder:
