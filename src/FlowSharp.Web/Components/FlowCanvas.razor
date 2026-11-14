@@ -1,0 +1,180 @@
+@implements IAsyncDisposable
+@inject IJSRuntime Js
+
+<div class="flow-canvas" tabindex="0" @ref="root">
+    <div class="canvas-tools">
+        <button type="button" title="Zoom in" @onclick="() => ZoomAsync(1.2)">＋</button>
+        <button type="button" title="Zoom out" @onclick="() => ZoomAsync(1 / 1.2)">－</button>
+        <button type="button" title="Show the whole flow" @onclick="FitAsync">Fit</button>
+        <button type="button" title="Back to 100%" @onclick="ResetAsync">100%</button>
+        <span class="muted" data-zoom-label>100%</span>
+    </div>
+    <div class="world" data-world>
+        <svg class="edges" width="1" height="1">
+            <defs>
+                <marker id="arrow" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" /></marker>
+            </defs>
+            @foreach (var edge in EdgeShapes())
+            {
+                <path @key="@("hit-" + edge.Id)" class="edge-hit" d="@edge.Path" data-edge="@edge.Id" />
+                <path @key="@("edge-" + edge.Id)" class="edge @edge.CssClass" d="@edge.Path" marker-end="url(#arrow)" data-edge="@edge.Id"
+                      data-from-node="@edge.FromKey" data-from-index="@edge.FromIndex" data-to-node="@edge.ToKey" data-to-index="@edge.ToIndex" />
+            }
+        </svg>
+        @if (View is not null)
+        {
+            @foreach (var node in View.Nodes)
+            {
+                var status = Statuses?.GetValueOrDefault(node.Id);
+                <div @key="@node.Id" class="node cat-@node.Category @(IsSelected("node", node.Id) ? "selected" : "") @(status is null ? "" : "state-" + status.State) @(node.Time == "disable" ? "time-off" : "")"
+                     data-node="@node.Id" data-x="@Num(node.X)" data-y="@Num(node.Y)"
+                     style="left:@(Num(node.X))px; top:@(Num(node.Y))px; width:@(Num(CanvasGeometry.NodeWidth))px; height:@(Num(node.Height))px;"
+                     title="@NodeTitle(node, status)">
+                    <div class="node-head"><span class="node-label">@node.Label</span><small>@node.Type</small></div>
+                    @for (var i = 0; i < node.Inputs.Count; i++)
+                    {
+                        <div class="port in" data-port="@node.Inputs[i]" data-index="@i" style="top:@(Num(CanvasGeometry.PortY(i)))px"><span class="port-label">@node.Inputs[i]</span></div>
+                    }
+                    @for (var i = 0; i < node.Outputs.Count; i++)
+                    {
+                        <div class="port out" data-port="@node.Outputs[i]" data-index="@i" style="top:@(Num(CanvasGeometry.PortY(i)))px"><span class="port-label">@node.Outputs[i]</span></div>
+                    }
+                </div>
+            }
+            @foreach (var include in IncludeBlocks())
+            {
+                <div @key="@include.Key" class="node include" data-node="@include.Key" data-x="@Num(include.X)" data-y="@Num(include.Y)"
+                     style="left:@(Num(include.X))px; top:@(Num(include.Y))px; width:@(Num(CanvasGeometry.NodeWidth))px; height:@(Num(CanvasGeometry.NodeHeight(1, 1)))px;"
+                     title="Included group: edit its file in the YAML tab">
+                    <div class="node-head"><span class="node-label">@(include.Namespace.Length > 0 ? include.Namespace : include.File)</span><small>include</small></div>
+                    <div class="port in" data-port="" data-index="0" style="top:@(Num(CanvasGeometry.PortY(0)))px"></div>
+                    <div class="port out" data-port="" data-index="0" style="top:@(Num(CanvasGeometry.PortY(0)))px"></div>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>What to draw; null draws an empty canvas.</summary>
+    [Parameter] public FlowView? View { get; set; }
+    [Parameter] public string SelectedKind { get; set; } = "";
+    [Parameter] public string SelectedId { get; set; } = "";
+    /// <summary>The latest status of each node of a running session, to colour the nodes.</summary>
+    [Parameter] public IReadOnlyDictionary<string, NodeStatus>? Statuses { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public EventCallback<(string Kind, string Id)> OnSelect { get; set; }
+    [Parameter] public EventCallback<(string Id, double X, double Y)> OnMove { get; set; }
+    [Parameter] public EventCallback<(string FromNode, string FromPort, string ToNode, string ToPort)> OnConnect { get; set; }
+    [Parameter] public EventCallback<(string Type, double X, double Y)> OnDropNode { get; set; }
+    [Parameter] public EventCallback OnDelete { get; set; }
+
+    private ElementReference root;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<FlowCanvas>? self;
+    private bool lastReadOnly;
+
+    private sealed record EdgeShape(string Id, string Path, string CssClass, string FromKey, int FromIndex, string ToKey, int ToIndex);
+    private sealed record IncludeBlock(string Key, string Namespace, string File, double X, double Y);
+
+    private static string Num(double value) => CanvasGeometry.Fmt(value);
+    private bool IsSelected(string kind, string id) => SelectedKind == kind && SelectedId == id;
+
+    private static string NodeTitle(NodeView node, NodeStatus? status) =>
+        $"{node.Id} ({node.Type})" + (node.Time == "disable" ? "\ntime participation: disabled" : "") + (status is null ? "" : $"\n{status.State}{(status.Text is null ? "" : ": " + status.Text)}");
+
+    private IReadOnlyList<IncludeBlock> IncludeBlocks()
+    {
+        if (View is null || View.Includes.Count == 0) return [];
+        var below = View.Nodes.Count == 0 ? 60 : View.Nodes.Max(n => n.Y + n.Height) + 80;
+        return View.Includes.Select((include, i) => new IncludeBlock(IncludeKey(include.Namespace, include.File), include.Namespace, include.File, 60 + i * 260, below)).ToArray();
+    }
+
+    private static string IncludeKey(string ns, string file) => "include:" + (ns.Length > 0 ? ns : file);
+
+    private IEnumerable<EdgeShape> EdgeShapes()
+    {
+        if (View is null) yield break;
+        var nodes = View.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
+        var includes = IncludeBlocks().ToDictionary(b => b.Namespace, StringComparer.Ordinal);
+        foreach (var edge in View.Edges)
+        {
+            if (!TryEndpoint(edge.FromNode, edge.FromInclude, edge.FromPort, output: true, nodes, includes, out var fromKey, out var fx, out var fy, out var fromIndex)) continue;
+            if (!TryEndpoint(edge.ToNode, edge.ToInclude, edge.ToPort, output: false, nodes, includes, out var toKey, out var tx, out var ty, out var toIndex)) continue;
+            var css = (IsSelected("edge", edge.Id) ? "selected " : "") + (edge.Resolved ? "" : "unresolved ") + (edge.Derived ? "derived " : "") + (edge.Type != "forward" ? "special" : "");
+            yield return new EdgeShape(edge.Id, CanvasGeometry.EdgePath(fx, fy, tx, ty), css.Trim(), fromKey, fromIndex, toKey, toIndex);
+        }
+    }
+
+    private static bool TryEndpoint(string node, string? include, string port, bool output, Dictionary<string, NodeView> nodes, Dictionary<string, IncludeBlock> includes,
+        out string key, out double x, out double y, out int index)
+    {
+        key = ""; x = y = 0; index = 0;
+        if (include is not null && includes.TryGetValue(include, out var block))
+        {
+            key = block.Key;
+            (x, y) = output ? CanvasGeometry.OutputAnchor(block.X, block.Y, 0) : CanvasGeometry.InputAnchor(block.X, block.Y, 0);
+            return true;
+        }
+        if (!nodes.TryGetValue(node, out var view)) return false;
+        var ports = output ? view.Outputs : view.Inputs;
+        index = Math.Max(0, ports.ToList().IndexOf(port));
+        key = view.Id;
+        (x, y) = output ? CanvasGeometry.OutputAnchor(view.X, view.Y, index) : CanvasGeometry.InputAnchor(view.X, view.Y, index);
+        return true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                module = await Js.InvokeAsync<IJSObjectReference>("import", "./js/canvas.js");
+                self = DotNetObjectReference.Create(this);
+                await module.InvokeVoidAsync("init", root, self, ReadOnly);
+                lastReadOnly = ReadOnly;
+            }
+            else if (module is not null && lastReadOnly != ReadOnly)
+            {
+                lastReadOnly = ReadOnly;
+                await module.InvokeVoidAsync("setReadOnly", root, ReadOnly);
+            }
+        }
+        catch (JSDisconnectedException) { /* the circuit is gone: there is no browser to draw for */ }
+    }
+
+    [JSInvokable] public Task OnSelected(string kind, string id) => OnSelect.InvokeAsync((kind, id));
+    [JSInvokable] public Task OnNodeMoved(string id, double x, double y) => OnMove.InvokeAsync((id, x, y));
+    [JSInvokable] public Task OnEdgeCreated(string fromNode, string fromPort, string toNode, string toPort) => OnConnect.InvokeAsync((fromNode, fromPort, toNode, toPort));
+    [JSInvokable] public Task OnNodeDropped(string type, double x, double y) => OnDropNode.InvokeAsync((type, x, y));
+    [JSInvokable] public Task OnDeleteRequested() => OnDelete.InvokeAsync();
+
+    private async Task ZoomAsync(double factor) => await CallAsync("zoomBy", root, factor);
+    private async Task FitAsync() => await CallAsync("fit", root);
+    private async Task ResetAsync() => await CallAsync("reset", root);
+
+    private async Task CallAsync(string function, params object[] arguments)
+    {
+        if (module is null) return;
+        try { await module.InvokeVoidAsync(function, arguments); }
+        catch (JSDisconnectedException) { /* circuit gone */ }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (module is not null)
+            {
+                await module.InvokeVoidAsync("dispose", root);
+                await module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // The circuit is gone (tab closed, connection dropped): there is no browser left to clean up.
+        }
+        self?.Dispose();
+    }
+}

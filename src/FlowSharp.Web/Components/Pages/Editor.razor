@@ -1,0 +1,362 @@
+@page "/editor/{Project}"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject FlowSharpWebOptions Options
+@inject ProjectStore Store
+@inject SessionService Sessions
+
+<PageTitle>@Project · FlowSharp</PageTitle>
+
+@if (disabled)
+{
+    <h1>Editing is disabled</h1>
+    <p>This host runs in embedded mode: it runs one fixed project and has no editor. Start it in development mode (<code>FlowSharp:Mode=Development</code>) to edit projects.</p>
+    <p><a href="/">Back</a></p>
+}
+else if (loadError is not null)
+{
+    <h1>@Project</h1>
+    <p class="error-text">@loadError</p>
+    <p><a href="/">Back to the projects</a></p>
+}
+else if (doc is null || view is null)
+{
+    <p class="muted">Loading…</p>
+}
+else
+{
+    <div class="editor">
+        <div class="editor-bar">
+            <a href="/">‹ Projects</a>
+            <strong>@Project</strong><span class="dirty">@(Dirty ? "● unsaved" : "")</span>
+            <button type="button" class="primary" disabled="@(!Dirty)" @onclick="SaveAsync">Save</button>
+            <button type="button" disabled="@(undo.Count == 0)" @onclick="UndoAsync">Undo</button>
+            <button type="button" disabled="@(redo.Count == 0)" @onclick="RedoAsync">Redo</button>
+            <span class="tabs">
+                <button type="button" class="@Tab("canvas")" @onclick='() => tab = "canvas"'>Canvas</button>
+                <button type="button" class="@Tab("yaml")" @onclick='() => tab = "yaml"'>YAML</button>
+                <button type="button" class="@Tab("run")" @onclick='() => tab = "run"'>Run@(Session is null ? "" : " ●")</button>
+            </span>
+            <span class="@(messageIsError ? "error-text" : "muted")">@message</span>
+        </div>
+
+        @if (view.Schema == 1)
+        {
+            <div class="banner">This flow uses schema 1 (<code>wires</code>): you can look at it but not edit it.
+                <button type="button" @onclick="MigrateAsync">Migrate to schema 2</button>
+                <span class="muted">(comments in the file are not kept, and a backup of the old file is made when you save)</span></div>
+        }
+        else if (view.Schema == 0)
+        {
+            <div class="banner">The file has no <code>schema: 2</code> line, so it cannot be edited here.</div>
+        }
+
+        @if (tab == "canvas")
+        {
+            <div class="editor-body">
+                <aside class="palette">
+                    @foreach (var group in NodeTemplates.All.GroupBy(t => t.Category))
+                    {
+                        <h3>@(char.ToUpperInvariant(group.Key[0]) + group.Key[1..])</h3>
+                        @foreach (var template in group)
+                        {
+                            <div class="palette-item cat-@template.Category" role="button" tabindex="0" draggable="true" data-node-type="@template.Type" title="@template.Description"
+                                 @onclick="() => AddNodeAsync(template.Type)">@template.Label</div>
+                        }
+                    }
+                    <p class="muted small">Click to add, or drag onto the canvas.</p>
+                </aside>
+                <FlowCanvas View="view" SelectedKind="@selKind" SelectedId="@selId" Statuses="@Statuses" ReadOnly="@(view.Schema != 2)"
+                            OnSelect="OnSelectAsync" OnMove="OnMoveAsync" OnConnect="OnConnectAsync" OnDropNode="OnDropAsync" OnDelete="DeleteSelectedAsync" />
+                <aside class="inspector">
+                    <PropertiesPanel Doc="doc" View="view" SelectedKind="@selKind" SelectedId="@selId" ReadOnly="@(view.Schema != 2)" Apply="ApplyAsync" Select="SelectAsync" />
+                </aside>
+            </div>
+        }
+        else if (tab == "yaml")
+        {
+            <div class="yaml-tab">
+                <p class="muted">The whole file. Editing here replaces the document (undo works); comments are not kept when you save.</p>
+                <textarea class="code yaml-box" spellcheck="false" @bind="yamlText" @bind:event="oninput"></textarea>
+                <div class="toolbar">
+                    <button type="button" @onclick="ApplyYamlAsync">Apply</button>
+                    <button type="button" @onclick="() => yamlText = doc.Yaml">Revert the box</button>
+                </div>
+                @if (Store.Files(Project).Count > 1)
+                {
+                    <p class="muted">Other files of this project (included by the flow), shown for reference: @string.Join(", ", Store.Files(Project).Skip(1))</p>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="run-tab">
+                <div class="toolbar">
+                    <button type="button" class="primary" disabled="@(!CanRun)" @onclick="() => RunAsync(SessionClockMode.Simulated)">Run on a simulated clock</button>
+                    <button type="button" disabled="@(!CanRun)" @onclick="() => RunAsync(SessionClockMode.Real)">Run in real time</button>
+                    @if (!CanRun)
+                    {
+                        <span class="muted">@(Dirty ? "Save the flow first: a run starts from the saved file." : "Fix the problems below first.")</span>
+                    }
+                </div>
+                <p class="muted">A simulated run waits for you: advance its clock with the step buttons. Real-time runs open the flow's connections (MQTT, OPC UA, HTTP, folders) for real, with the project's real secrets.</p>
+                <SessionPanel Entry="Session" ShowControls="true" Message="@(Sessions.LastError(Project) is { } reason ? "The project could not start: " + reason : "Nothing is running.")" OnStopped="OnStoppedAsync" />
+            </div>
+        }
+
+        @if (problems.Count > 0)
+        {
+            <div class="problems">
+                <strong>@problems.Count problem@(problems.Count == 1 ? "" : "s")</strong>
+                <ul class="plain">
+                    @foreach (var problem in problems)
+                    {
+                        <li class="@(problem.Kind.Length > 0 ? "link" : "")" @onclick="() => OnSelectAsync((problem.Kind, problem.Id))">@problem.Text</li>
+                    }
+                </ul>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public string Project { get; set; } = "";
+
+    private sealed record Problem(string Text, string Kind, string Id);
+
+    private bool disabled;
+    private string? loadError;
+    private RawFlowDocument? raw;
+    private FlowDocument? doc;
+    private FlowView? view;
+    private string yamlText = "";
+    private string savedYaml = "";
+    private readonly List<string> undo = [];
+    private readonly List<string> redo = [];
+    private string tab = "canvas";
+    private string selKind = "", selId = "";
+    private string? message;
+    private bool messageIsError;
+    private IReadOnlyList<Problem> problems = [];
+    private readonly CancellationTokenSource stop = new();
+
+    private bool Dirty => doc is not null && doc.Yaml != savedYaml;
+    private SessionEntry? Session => Sessions.ForProject(Project);
+    private IReadOnlyDictionary<string, NodeStatus>? Statuses => Session?.Trace.Statuses;
+    private bool CanRun => !Dirty && problems.Count == 0;
+    private string Tab(string name) => tab == name ? "active" : "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Options.Mode != WebMode.Development) { disabled = true; return; }
+        await LoadAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && !disabled) _ = PollSessionAsync();
+    }
+
+    // A running session changes node statuses on its own threads: redraw about once a second while there is one.
+    private async Task PollSessionAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stop.Token))
+                if (Session is not null) await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task LoadAsync()
+    {
+        loadError = null;
+        try
+        {
+            raw = await Store.ReadAsync(Project);
+            doc = FlowDocument.Parse(raw.Path, raw.Text);
+            savedYaml = doc.Yaml;
+            undo.Clear(); redo.Clear();
+            selKind = selId = "";
+            await RefreshAsync();
+        }
+        catch (Exception ex) when (ex is ProjectException or FlowDiagnosticException)
+        {
+            loadError = SessionService.Describe(ex);
+            doc = null; view = null;
+        }
+    }
+
+    private async Task RefreshAsync(bool validate = true)
+    {
+        if (doc is null) return;
+        view = doc.View();
+        yamlText = doc.Yaml;
+        if (validate) problems = await ValidateAsync();
+    }
+
+    // The real loader, on the text in memory, with placeholders for ${env:} and ${secret:}: it checks structure, reads no credential, writes nothing.
+    private async Task<IReadOnlyList<Problem>> ValidateAsync()
+    {
+        if (doc is null || raw is null) return [];
+        try
+        {
+            await Store.Loader(placeholders: true).LoadAsync(ProjectStore.FlowPath(Project), new Dictionary<string, string> { [raw.Path] = doc.Yaml }, stop.Token);
+            return [];
+        }
+        catch (FlowDiagnosticException ex)
+        {
+            var prefix = $"{ex.Location}: {ex.Code}: ";
+            var text = ex.Message.StartsWith(prefix, StringComparison.Ordinal) ? ex.Message[prefix.Length..] : ex.Message;
+            var sameFile = string.Equals(ex.Location.File, raw.Path, StringComparison.OrdinalIgnoreCase);
+            var element = sameFile ? doc.ElementAtLine(ex.Location.Line) : null;
+            var where = sameFile ? $"line {ex.Location.Line}" : $"{Path.GetFileName(ex.Location.File)} line {ex.Location.Line}";
+            return [new Problem($"{where}: {ex.Code}: {text}", element?.Kind ?? "", element?.Id ?? "")];
+        }
+    }
+
+    private void Say(string text, bool error = false) { message = text; messageIsError = error; }
+
+    /// <summary>Runs an edit on the document. Anything it throws leaves the document as it was; a good edit can be undone.</summary>
+    private async Task<bool> ApplyAsync(Action<FlowDocument> edit) => await ApplyAsync(edit, validate: true);
+
+    private async Task<bool> ApplyAsync(Action<FlowDocument> edit, bool validate)
+    {
+        if (doc is null) return false;
+        var before = doc.Yaml;
+        try { edit(doc); }
+        catch (FlowEditException ex)
+        {
+            doc = FlowDocument.Parse(doc.FilePath, before);   // an edit that failed half-way must not leave half an edit
+            Say(ex.Message, error: true);
+            return false;
+        }
+        undo.Add(before);
+        if (undo.Count > 100) undo.RemoveAt(0);
+        redo.Clear();
+        message = null;
+        await RefreshAsync(validate);
+        return true;
+    }
+
+    private Task SelectAsync(string kind, string id) { selKind = kind; selId = id; return Task.CompletedTask; }
+    private Task OnSelectAsync((string Kind, string Id) selection) => SelectAsync(selection.Kind, selection.Id);
+
+    private async Task OnMoveAsync((string Id, double X, double Y) move) => await ApplyAsync(d => d.MoveNode(move.Id, move.X, move.Y), validate: false);
+
+    private async Task OnConnectAsync((string FromNode, string FromPort, string ToNode, string ToPort) edge)
+    {
+        var id = "";
+        if (await ApplyAsync(d => id = d.AddEdge(edge.FromNode, edge.FromPort, edge.ToNode, edge.ToPort))) await SelectAsync("edge", id);
+    }
+
+    private async Task OnDropAsync((string Type, double X, double Y) drop) => await AddAtAsync(drop.Type, drop.X, drop.Y);
+
+    private async Task AddNodeAsync(string type)
+    {
+        var offset = (view?.Nodes.Count ?? 0) % 8 * 40;
+        await AddAtAsync(type, 80 + offset, 80 + offset);
+    }
+
+    private async Task AddAtAsync(string type, double x, double y)
+    {
+        var id = "";
+        if (await ApplyAsync(d => id = d.AddNode(type, x, y))) await SelectAsync("node", id);
+    }
+
+    private async Task DeleteSelectedAsync()
+    {
+        if (selKind == "node") { var id = selId; if (await ApplyAsync(d => d.DeleteNode(id))) await SelectAsync("", ""); }
+        else if (selKind == "edge") { var id = selId; if (await ApplyAsync(d => d.DeleteEdge(id))) await SelectAsync("", ""); }
+    }
+
+    private async Task UndoAsync()
+    {
+        if (doc is null || undo.Count == 0) return;
+        redo.Add(doc.Yaml);
+        doc = FlowDocument.Parse(doc.FilePath, undo[^1]);
+        undo.RemoveAt(undo.Count - 1);
+        await RefreshAsync();
+        ClearSelectionIfGone();
+    }
+
+    private async Task RedoAsync()
+    {
+        if (doc is null || redo.Count == 0) return;
+        undo.Add(doc.Yaml);
+        doc = FlowDocument.Parse(doc.FilePath, redo[^1]);
+        redo.RemoveAt(redo.Count - 1);
+        await RefreshAsync();
+        ClearSelectionIfGone();
+    }
+
+    private void ClearSelectionIfGone()
+    {
+        if (view is null) return;
+        var exists = selKind == "node" ? view.Nodes.Any(n => n.Id == selId) : selKind == "edge" && view.Edges.Any(e => e.Id == selId);
+        if (!exists) { selKind = selId = ""; }
+    }
+
+    private async Task ApplyYamlAsync()
+    {
+        if (doc is null) return;
+        try
+        {
+            var replacement = FlowDocument.Parse(doc.FilePath, yamlText);
+            if (replacement.Yaml == doc.Yaml) { Say("No change."); return; }
+            undo.Add(doc.Yaml);
+            redo.Clear();
+            doc = replacement;
+            message = null;
+            await RefreshAsync();
+            ClearSelectionIfGone();
+        }
+        catch (FlowDiagnosticException ex) { Say($"Invalid YAML at line {ex.Location.Line}, column {ex.Location.Column}.", error: true); }
+    }
+
+    private async Task MigrateAsync()
+    {
+        if (doc is null) return;
+        try
+        {
+            var migrated = doc.MigrateToSchema2();
+            undo.Add(doc.Yaml);
+            redo.Clear();
+            doc = migrated;
+            await RefreshAsync();
+            Say("Migrated to schema 2. Save to write it (the previous file is kept as a backup).");
+        }
+        catch (FlowDiagnosticException ex) { Say(ex.Message, error: true); }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (doc is null || raw is null) return;
+        try
+        {
+            raw = await Store.SaveAsync(raw, doc.Yaml);
+            savedYaml = doc.Yaml;
+            Say("Saved. The previous file was kept in the backups folder.");
+        }
+        catch (FlowDiagnosticException ex) when (ex.Code == "CONFLICT")
+        {
+            Say("The file changed on disk after you opened it, so nothing was written. Copy what you need from the YAML tab, then reload the page.", error: true);
+        }
+        catch (FlowDiagnosticException ex) { Say(ex.Message, error: true); }
+    }
+
+    private async Task RunAsync(SessionClockMode mode)
+    {
+        try
+        {
+            await Sessions.StartAsync(Project, mode);
+            message = null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Say(SessionService.Describe(ex), error: true); }
+    }
+
+    private Task OnStoppedAsync() => Task.CompletedTask;   // the callback re-renders the page
+
+    public void Dispose() { stop.Cancel(); stop.Dispose(); }
+}

@@ -1,0 +1,215 @@
+@inject FlowSharpWebOptions Options
+
+<div class="props">
+@if (Doc is null || View is null)
+{
+    <p class="muted">Nothing to show.</p>
+}
+else if (SelectedKind == "node" && View.Nodes.FirstOrDefault(n => n.Id == SelectedId) is { } node)
+{
+    var schema = SchemaCatalog.For(node.Type);
+    <h3>Node</h3>
+    <label class="field"><span>Id</span>
+        <input value="@node.Id" disabled="@ReadOnly" @onchange="e => RenameAsync(node.Id, e.Value?.ToString())" /></label>
+    <label class="field"><span>Type</span><input value="@node.Type" disabled /></label>
+    <label class="field"><span>Label</span>
+        <input value="@Doc.NodeValue(node.Id, KeyLabel)" disabled="@ReadOnly" @onchange="e => SetTextAsync(node.Id, KeyLabel, e)" /></label>
+    <label class="field"><span>Time events</span>
+        <select disabled="@ReadOnly" @onchange="e => SetTimeAsync(node.Id, e)">
+            @foreach (var option in TimeOptions)
+            {
+                <option value="@option" selected="@(node.Time == option)">@option</option>
+            }
+        </select></label>
+    <label class="field"><span>Input ports <small class="muted">comma separated; empty = default</small></span>
+        <input value="@PortsText(node.Id, KeyInputs)" placeholder="in" disabled="@ReadOnly" @onchange="e => SetPortsAsync(node.Id, true, e)" /></label>
+    <label class="field"><span>Output ports <small class="muted">a list of names, or leave empty</small></span>
+        <input value="@PortsText(node.Id, KeyOutputs)" placeholder="out" disabled="@ReadOnly" @onchange="e => SetPortsAsync(node.Id, false, e)" /></label>
+
+    @if (schema is not null)
+    {
+        <h3>Settings</h3>
+        @foreach (var setting in schema.Settings)
+        {
+            var key = setting.Name;
+            var current = Doc.NodeValue(node.Id, key);
+            var editor = SchemaCatalog.EditorFor(setting.Kind);
+            if (editor == SchemaCatalog.Editor.Code) continue;
+            <label class="field"><span>@key@(setting.Required ? " *" : "") <small class="muted">@setting.Kind</small></span>
+            @switch (editor)
+            {
+                case SchemaCatalog.Editor.Boolean:
+                    <input type="checkbox" checked="@(current == "true")" disabled="@ReadOnly" @onchange="e => SetBoolAsync(node.Id, key, e)" />
+                    break;
+                case SchemaCatalog.Editor.Choice:
+                    <select disabled="@ReadOnly" @onchange="e => SetValueAsync(node.Id, key, e)">
+                        <option value="">(default)</option>
+                        @foreach (var choice in SchemaCatalog.Choices(setting.Kind))
+                        {
+                            <option value="@choice" selected="@(current == choice)">@choice</option>
+                        }
+                    </select>
+                    break;
+                case SchemaCatalog.Editor.Number:
+                    <input value="@current" inputmode="decimal" disabled="@ReadOnly" @onchange="e => SetValueAsync(node.Id, key, e)" />
+                    break;
+                case SchemaCatalog.Editor.Yaml:
+                    <textarea rows="2" value="@current" disabled="@ReadOnly" @onchange="e => SetValueAsync(node.Id, key, e)"></textarea>
+                    break;
+                default:
+                    <input value="@current" disabled="@ReadOnly" @onchange="e => SetTextAsync(node.Id, key, e)" />
+                    break;
+            }
+            </label>
+        }
+    }
+    @if (schema is null || schema.Settings.Any(s => SchemaCatalog.EditorFor(s.Kind) == SchemaCatalog.Editor.Code) || node.Type is "script" or "script-step")
+    {
+        <label class="field"><span>Script <small class="muted">written as a literal block</small></span>
+            <textarea rows="10" class="code" spellcheck="false" value="@Doc.NodeValue(node.Id, KeyCode)" disabled="@ReadOnly" @onchange="e => SetCodeAsync(node.Id, e)"></textarea></label>
+    }
+    @if (schema is null)
+    {
+        <p class="muted">This node type has no settings form yet: edit it as YAML below.</p>
+    }
+
+    <h3>As YAML</h3>
+    <textarea rows="8" class="code" spellcheck="false" @bind="nodeYaml" @bind:event="oninput" disabled="@ReadOnly"></textarea>
+    <div class="toolbar">
+        <button type="button" disabled="@ReadOnly" @onclick="() => ApplyNodeYamlAsync(node.Id)">Apply YAML</button>
+        <button type="button" class="danger" disabled="@ReadOnly" @onclick="() => DeleteAsync(node.Id, true)">Delete node</button>
+    </div>
+}
+else if (SelectedKind == "edge" && View.Edges.FirstOrDefault(e => e.Id == SelectedId) is { } edge)
+{
+    <h3>Edge</h3>
+    <label class="field"><span>Id</span><input value="@edge.Id" disabled /></label>
+    <p class="mono">@edge.FromNode<span class="muted">.@edge.FromPort</span>  →  @edge.ToNode<span class="muted">.@edge.ToPort</span></p>
+    <p class="muted">Type <strong>@edge.Type</strong>. Only <code>forward</code> (pass the message on unchanged) is implemented: any other type loads, but is refused when the flow starts.</p>
+    @if (edge.Derived)
+    {
+        <p class="muted">This edge comes from a schema 1 <code>wires</code> list. Migrate the flow to schema 2 to edit edges.</p>
+    }
+    else
+    {
+        @if (!edge.Resolved)
+        {
+            <p class="error-text">An endpoint of this edge does not exist, or the port must be named.</p>
+        }
+        <h3>As YAML</h3>
+        <textarea rows="6" class="code" spellcheck="false" @bind="edgeYaml" @bind:event="oninput" disabled="@ReadOnly"></textarea>
+        <div class="toolbar">
+            <button type="button" disabled="@ReadOnly" @onclick="() => ApplyEdgeYamlAsync(edge.Id)">Apply YAML</button>
+            <button type="button" class="danger" disabled="@ReadOnly" @onclick="() => DeleteAsync(edge.Id, false)">Delete edge</button>
+        </div>
+    }
+}
+else
+{
+    <h3>Flow</h3>
+    <p><strong>@View.Name</strong> <span class="muted">schema @View.Schema</span></p>
+    @if (View.Description is not null)
+    {
+        <p class="muted">@View.Description</p>
+    }
+    <label class="field"><span>Time events <small class="muted">default for every node below</small></span>
+        <select disabled="@(ReadOnly || View.Schema != 2)" @onchange="SetFlowTimeAsync">
+            @foreach (var option in TimeOptions)
+            {
+                <option value="@option" selected="@(View.FlowTime == option)">@option</option>
+            }
+        </select></label>
+    <p class="muted">@View.Nodes.Count nodes, @View.Edges.Count edges@(View.Includes.Count > 0 ? ", " + View.Includes.Count + " included" : "").</p>
+    @if (View.Includes.Count > 0)
+    {
+        <h3>Included files</h3>
+        <ul class="plain">
+            @foreach (var include in View.Includes)
+            {
+                <li class="mono">@include.File @(include.Namespace.Length > 0 ? "as " + include.Namespace : "") @(include.Time != "inherit" ? "(time: " + include.Time + ")" : "")</li>
+            }
+        </ul>
+        <p class="muted">Included groups are shown as blocks. Change them by editing their file in the YAML tab.</p>
+    }
+    <p class="muted">Click a node or an edge to edit it. Drag from an output port (right side) to an input port (left side) to connect. Delete removes the selection. Dragging snaps to a 10 px grid.</p>
+}
+</div>
+
+@code {
+    private static readonly string[] TimeOptions = ["inherit", "enable", "disable"];
+
+    [Parameter] public FlowDocument? Doc { get; set; }
+    [Parameter] public FlowView? View { get; set; }
+    [Parameter] public string SelectedKind { get; set; } = "";
+    [Parameter] public string SelectedId { get; set; } = "";
+    [Parameter] public bool ReadOnly { get; set; }
+    /// <summary>Runs an edit on the document through the page (undo, validation, message). Returns whether it was accepted.</summary>
+    [Parameter] public Func<Action<FlowDocument>, Task<bool>>? Apply { get; set; }
+    [Parameter] public Func<string, string, Task>? Select { get; set; }
+
+    private string nodeYaml = "";
+    private string edgeYaml = "";
+    private string loadedKey = "";
+    private string loadedYaml = "";
+
+    protected override void OnParametersSet()
+    {
+        // The YAML boxes hold what the user is typing: reload them only when the selection or the document changed under them.
+        var yaml = Doc?.Yaml ?? "";
+        var key = SelectedKind + ":" + SelectedId;
+        if (key == loadedKey && yaml == loadedYaml) return;
+        loadedKey = key; loadedYaml = yaml;
+        nodeYaml = edgeYaml = "";
+        try
+        {
+            if (Doc is not null && SelectedKind == "node") nodeYaml = Doc.NodeYaml(SelectedId);
+            if (Doc is not null && SelectedKind == "edge" && View is not null && View.Edges.Any(e => e.Id == SelectedId && !e.Derived)) edgeYaml = Doc.EdgeYaml(SelectedId);
+        }
+        catch (FlowEditException) { /* the selection no longer exists */ }
+    }
+
+    private const string KeyLabel = "label", KeyInputs = "inputs", KeyOutputs = "outputs", KeyCode = "code";
+
+    private async Task Do(Action<FlowDocument> edit, bool clearSelection = false)
+    {
+        if (Apply is null) return;
+        if (await Apply(edit) && clearSelection && Select is not null) await Select("", "");
+    }
+
+    private static string Text(ChangeEventArgs e) => e.Value?.ToString() ?? "";
+
+    private Task SetTextAsync(string id, string key, ChangeEventArgs e) { var text = Text(e); return Do(d => d.SetNodeText(id, key, text)); }
+    private Task SetValueAsync(string id, string key, ChangeEventArgs e) { var text = Text(e); return Do(d => d.SetNodeValue(id, key, text)); }
+    private Task SetBoolAsync(string id, string key, ChangeEventArgs e) { var on = e.Value is true; return Do(d => d.SetNodeValue(id, key, on ? "true" : "false")); }
+    private Task SetCodeAsync(string id, ChangeEventArgs e) { var code = Text(e); return Do(d => d.SetNodeCode(id, code)); }
+    private Task SetTimeAsync(string id, ChangeEventArgs e) { var time = e.Value?.ToString() ?? "inherit"; return Do(d => d.SetNodeTime(id, time)); }
+    private Task SetFlowTimeAsync(ChangeEventArgs e) { var time = e.Value?.ToString() ?? "inherit"; return Do(d => d.SetFlowTime(time)); }
+    private Task ApplyNodeYamlAsync(string id) { var text = nodeYaml; return Do(d => d.SetNodeYaml(id, text)); }
+    private Task ApplyEdgeYamlAsync(string id) { var text = edgeYaml; return Do(d => d.SetEdgeYaml(id, text)); }
+    private Task DeleteAsync(string id, bool node) => Do(d => { if (node) d.DeleteNode(id); else d.DeleteEdge(id); }, clearSelection: true);
+
+    private Task SetPortsAsync(string id, bool inputs, ChangeEventArgs e)
+    {
+        var names = Names(e.Value?.ToString());
+        return Do(d => { if (inputs) d.SetNodeInputs(id, names); else d.SetNodeOutputs(id, names); });
+    }
+
+    private string PortsText(string id, string key) => Doc?.NodeValue(id, key) is { } value ? Strip(value) : "";
+
+    private async Task RenameAsync(string oldId, string? value)
+    {
+        var newId = (value ?? "").Trim();
+        if (newId.Length == 0 || newId == oldId || Apply is null) return;
+        if (await Apply(d => d.RenameNode(oldId, newId)) && Select is not null) await Select("node", newId);
+    }
+
+    /// <summary>"a, b" -> [a, b]; blank -> null (the default ports).</summary>
+    private static IReadOnlyList<string>? Names(string? text)
+    {
+        var names = (text ?? "").Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return names.Length == 0 ? null : names;
+    }
+
+    /// <summary>"[a, b]" -> "a, b" for the one-line port boxes.</summary>
+    private static string Strip(string flowList) => flowList.Trim().TrimStart('[').TrimEnd(']').Trim();
+}

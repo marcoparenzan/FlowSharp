@@ -1,0 +1,138 @@
+@implements IDisposable
+@inject SessionService Sessions
+
+@if (Entry is null)
+{
+    <p class="muted">@(Message ?? "No session is running.")</p>
+}
+else
+{
+    <section class="session">
+        <div class="session-head">
+            <span class="state state-@Entry.State.ToString().ToLowerInvariant()">@Entry.State</span>
+            <span>project <strong>@Entry.Project</strong></span>
+            <span>clock <strong>@(Entry.Clock == SessionClockMode.Simulated ? "simulated" : "real")</strong></span>
+            <span>t = <strong>@Entry.Elapsed.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) s</strong></span>
+            <span>nodes <strong>@Entry.NodeCount</strong></span>
+            <span>messages <strong>@Entry.Trace.MessageCount</strong></span>
+            <span class="@(Entry.Trace.ErrorCount > 0 ? "errors" : "")">errors <strong>@Entry.Trace.ErrorCount</strong></span>
+        </div>
+
+        @if (ShowControls)
+        {
+            <div class="toolbar">
+                @if (Entry.State == FlowSessionState.Running)
+                {
+                    <button type="button" @onclick="PauseAsync">Pause clock</button>
+                }
+                @if (Entry.State == FlowSessionState.Paused)
+                {
+                    <button type="button" @onclick="ResumeAsync">Resume clock</button>
+                }
+                @if (Entry.Clock == SessionClockMode.Simulated && Entry.State == FlowSessionState.Running)
+                {
+                    <span class="muted">advance by</span>
+                    <button type="button" @onclick="() => StepAsync(0.1)">0.1 s</button>
+                    <button type="button" @onclick="() => StepAsync(1)">1 s</button>
+                    <button type="button" @onclick="() => StepAsync(10)">10 s</button>
+                    <button type="button" @onclick="() => StepAsync(60)">60 s</button>
+                }
+                <button type="button" class="danger" @onclick="StopAsync">Stop</button>
+            </div>
+        }
+        @if (error is not null)
+        {
+            <p class="error-text">@error</p>
+        }
+
+        <h3>Nodes</h3>
+        <table class="grid">
+            <thead><tr><th>Node</th><th>Status</th><th class="num">Messages</th></tr></thead>
+            <tbody>
+            @foreach (var node in NodeNames())
+            {
+                var status = Entry.Trace.Statuses.GetValueOrDefault(node);
+                <tr>
+                    <td>@node</td>
+                    <td class="@(status?.State == "error" ? "errors" : "")">@(status is null ? "" : status.State + (status.Text is null ? "" : ": " + status.Text))</td>
+                    <td class="num">@Entry.Trace.Counts.GetValueOrDefault(node)</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+
+        <h3>Messages @(Entry.Trace.ShowsPayloads ? "" : "(payloads hidden)")</h3>
+        <table class="grid trace">
+            <thead><tr><th class="num">t (s)</th><th>Node</th><th>Port</th><th>Payload</th></tr></thead>
+            <tbody>
+            @foreach (var row in Entry.Trace.Latest(TraceRows))
+            {
+                <tr class="@(row.Text.Length == 0 ? "row-error" : "")">
+                    <td class="num">@row.At.TotalSeconds.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)</td>
+                    <td>@row.Node</td>
+                    <td>@row.Port</td>
+                    <td class="mono">@(row.Text.Length > 0 ? row.Text : row.Error)@(row.Text.Length > 0 && row.Error is not null ? "   [error from " + row.Error + "]" : "")</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </section>
+}
+
+@code {
+    /// <summary>The session to show; null shows <see cref="Message"/>.</summary>
+    [Parameter] public SessionEntry? Entry { get; set; }
+    /// <summary>Show Pause/Resume/Stop and the simulated-clock steps.</summary>
+    [Parameter] public bool ShowControls { get; set; }
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public int TraceRows { get; set; } = 100;
+    /// <summary>Raised after Stop, so a page can drop what it holds.</summary>
+    [Parameter] public EventCallback OnStopped { get; set; }
+
+    private string? error;
+    private readonly CancellationTokenSource stop = new();
+    private string token = "";
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _ = RefreshLoopAsync();
+    }
+
+    // The runtime's workers write the trace on their own threads: poll a cheap version number and render when it moved.
+    private async Task RefreshLoopAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stop.Token))
+            {
+                var now = Entry is null ? "none" : $"{Entry.Id}|{Entry.Trace.Version}|{Entry.State}|{(long)Entry.Elapsed.TotalSeconds}";
+                if (now == token) continue;
+                token = now;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private IEnumerable<string> NodeNames() => Entry is null ? [] : Entry.Trace.Counts.Keys.Concat(Entry.Trace.Statuses.Keys).Distinct().Order(StringComparer.Ordinal);
+
+    private Task PauseAsync() => Do(e => Sessions.PauseAsync(e.Id));
+    private Task ResumeAsync() => Do(e => Sessions.ResumeAsync(e.Id));
+    private Task StepAsync(double seconds) => Do(e => Sessions.AdvanceAsync(e.Id, TimeSpan.FromSeconds(seconds)));
+    private async Task StopAsync()
+    {
+        await Do(e => Sessions.StopAsync(e.Id));
+        await OnStopped.InvokeAsync();
+    }
+
+    private async Task Do(Func<SessionEntry, Task> action)
+    {
+        error = null;
+        if (Entry is null) return;
+        try { await action(Entry); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException) { error = ex.Message; }
+    }
+
+    public void Dispose() { stop.Cancel(); stop.Dispose(); }
+}

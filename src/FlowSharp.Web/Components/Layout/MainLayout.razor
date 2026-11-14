@@ -1,0 +1,16 @@
+@inherits LayoutComponentBase
+@inject FlowSharpWebOptions Options
+
+<header class="topbar">
+    <a class="brand" href="/">⬡ FlowSharp</a>
+    <span class="badge @(Options.Mode == WebMode.Embedded ? "badge-embedded" : "badge-dev")">@(Options.Mode == WebMode.Embedded ? "Embedded" : "Development")</span>
+    @if (Options.Mode == WebMode.Embedded)
+    {
+        <span class="muted">project <strong>@Options.Project</strong></span>
+    }
+    <span class="spacer"></span>
+    <a class="muted" href="/api/status">status</a>
+</header>
+<main class="page">
+    @Body
+</main>

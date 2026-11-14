@@ -68,5 +68,8 @@ public static class NodeCatalog
         new("inject",[new("once","boolean"),new("intervalMs","integer"),new("payload","json")]),
         new("script",[new("code","qbsharp",true),new("language","string")]),
         new("debug",[new("label","string")]),new("catch",[new("scope","node-ids")]),
-        new("status",[new("scope","node-ids")]),new("comment",[new("description","string")])];
+        new("status",[new("scope","node-ids")]),new("comment",[new("description","string")]),
+        // Time-driven built-ins (see LANGUAGE.md, "Built-in time-driven components").
+        new("pid",[new("periodMs","integer",true),new("kp","number"),new("ki","number"),new("kd","number")]),
+        new("first-order",[new("periodMs","integer",true),new("tauMs","integer",true),new("gain","number"),new("initial","number")])];
 }

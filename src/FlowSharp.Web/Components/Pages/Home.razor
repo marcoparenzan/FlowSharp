@@ -1,0 +1,101 @@
+@page "/"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject FlowSharpWebOptions Options
+@inject ProjectStore Store
+@inject SessionService Sessions
+@inject NavigationManager Navigation
+
+<PageTitle>FlowSharp</PageTitle>
+
+@if (Options.Mode == WebMode.Embedded)
+{
+    <h1>@Options.Project</h1>
+    <SessionPanel Entry="@Sessions.ForProject(Options.Project!)"
+                  ShowControls="@Options.AllowControl"
+                  Message="@(Sessions.LastError(Options.Project!) is { } reason ? "The project is not running: " + reason : "Starting…")" />
+}
+else
+{
+    <h1>Projects</h1>
+    <p class="muted">A project is a folder with a <code>flow.yaml</code> under <code>@Store.ProjectsRoot</code>.</p>
+
+    @if (projects.Count == 0)
+    {
+        <p>There are no projects yet. Create one below.</p>
+    }
+    else
+    {
+        <table class="grid">
+            <thead><tr><th>Project</th><th>Modified</th><th>Running</th><th></th></tr></thead>
+            <tbody>
+            @foreach (var project in projects)
+            {
+                var session = Sessions.ForProject(project.Name);
+                <tr>
+                    <td><a href="/editor/@project.Name">@project.Name</a></td>
+                    <td class="muted">@project.Modified.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
+                    <td>@(session is null ? "" : session.State + " (" + (session.Clock == SessionClockMode.Simulated ? "simulated" : "real") + ")")</td>
+                    <td><a href="/editor/@project.Name">Open</a></td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    }
+
+    <h3>New project</h3>
+    <div class="toolbar">
+        <input @bind="newName" @bind:event="oninput" placeholder="project-name" @onkeydown="OnKey" />
+        <button type="button" @onclick="Create">Create</button>
+    </div>
+    @if (createError is not null)
+    {
+        <p class="error-text">@createError</p>
+    }
+}
+
+@code {
+    private IReadOnlyList<ProjectInfo> projects = [];
+    private string newName = "";
+    private string? createError;
+    private readonly CancellationTokenSource stop = new();
+
+    protected override void OnInitialized() => projects = Options.Mode == WebMode.Development ? Store.List() : [];
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _ = RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stop.Token))
+            {
+                if (Options.Mode == WebMode.Development) projects = Store.List();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") Create();
+    }
+
+    private void Create()
+    {
+        createError = null;
+        try
+        {
+            var project = Store.Create(newName.Trim());
+            Navigation.NavigateTo("/editor/" + project.Name);
+        }
+        catch (ProjectException ex) { createError = ex.Message; }
+    }
+
+    public void Dispose() { stop.Cancel(); stop.Dispose(); }
+}

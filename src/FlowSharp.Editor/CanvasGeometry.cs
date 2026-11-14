@@ -30,11 +30,15 @@ public static class CanvasGeometry
         return $"M {Fmt(x1)} {Fmt(y1)} C {Fmt(x1 + control)} {Fmt(y1)}, {Fmt(x2 - control)} {Fmt(y2)}, {Fmt(x2)} {Fmt(y2)}";
     }
 
-    /// <summary>Numbers with at most two decimals and no trailing zeros, the same text the script produces.</summary>
+    /// <summary>
+    /// Numbers with at most two decimals and no trailing zeros, the same text the script produces. The rounding is spelled out as the
+    /// operations both languages do the same way (scale the magnitude by 100, round halves up, divide, restore the sign) because
+    /// <c>Math.Round(x, 2)</c> and JavaScript's <c>Math.round</c> disagree on values such as 2.675, which binary floating point cannot hold exactly.
+    /// </summary>
     public static string Fmt(double value)
     {
-        var rounded = Math.Round(value, 2, MidpointRounding.AwayFromZero);
-        if (rounded == 0) rounded = 0;   // no "-0"
-        return rounded.ToString("0.##", CultureInfo.InvariantCulture);
+        var scaled = Math.Round(Math.Abs(value) * 100, MidpointRounding.AwayFromZero);
+        if (scaled == 0) return "0";   // never "-0"
+        return (Math.Sign(value) * scaled / 100).ToString("0.##", CultureInfo.InvariantCulture);
     }
 }

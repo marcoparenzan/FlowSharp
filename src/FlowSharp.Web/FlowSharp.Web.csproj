@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Description>FlowSharp web host: a development mode (open a project, edit it visually, run it) and an embedded mode (one fixed project running on a device).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FlowSharp.Core/FlowSharp.Core.csproj" />
+    <ProjectReference Include="../FlowSharp.Flows/FlowSharp.Flows.csproj" />
+    <ProjectReference Include="../FlowSharp.Runtime/FlowSharp.Runtime.csproj" />
+    <ProjectReference Include="../FlowSharp.Editor/FlowSharp.Editor.csproj" />
+    <ProjectReference Include="../FlowSharp.Scripting.QBSharp/FlowSharp.Scripting.QBSharp.csproj" />
+    <ProjectReference Include="../FlowSharp.Scripting.CodeSharp/FlowSharp.Scripting.CodeSharp.csproj" />
+    <ProjectReference Include="../FlowSharp.Connectors.Mqtt/FlowSharp.Connectors.Mqtt.csproj" />
+    <ProjectReference Include="../FlowSharp.Connectors.Http/FlowSharp.Connectors.Http.csproj" />
+    <ProjectReference Include="../FlowSharp.Connectors.Folder/FlowSharp.Connectors.Folder.csproj" />
+    <ProjectReference Include="../FlowSharp.Connectors.OpcUa/FlowSharp.Connectors.OpcUa/FlowSharp.Connectors.OpcUa.csproj" />
+  </ItemGroup>
+</Project>

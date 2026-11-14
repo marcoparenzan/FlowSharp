@@ -66,6 +66,13 @@ public sealed class FlowDocument
 
     public string EdgeYaml(string id) => Dump(FindEdge(id));
 
+    /// <summary>A node's value for <paramref name="key"/> as text for a form field: the scalar itself, or inline YAML (<c>[a, b]</c>, <c>{ s: 0 }</c>) for a list or mapping. Null when the key is absent.</summary>
+    public string? NodeValue(string id, string key)
+    {
+        var value = Get(FindNode(id), key);
+        return value switch { null => null, YamlScalarNode s => s.Value, _ => DumpFlow(value) };
+    }
+
     // ---- editing ----------------------------------------------------------------------------------------------------
 
     /// <summary>Adds a node of a palette type at a position and returns its id.</summary>
@@ -198,6 +205,12 @@ public sealed class FlowDocument
         var node = FindNode(id);
         SetPortList(node, "inputs", inputs); SetPortList(node, "outputs", outputs);
     }
+
+    /// <summary>Names only the input ports; <c>null</c> removes the list (the default <c>in</c> applies).</summary>
+    public void SetNodeInputs(string id, IReadOnlyList<string>? names) { EnsureEditable(); SetPortList(FindNode(id), "inputs", names); }
+
+    /// <summary>Names only the output ports; <c>null</c> removes the list (the default <c>out</c> applies).</summary>
+    public void SetNodeOutputs(string id, IReadOnlyList<string>? names) { EnsureEditable(); SetPortList(FindNode(id), "outputs", names); }
 
     /// <summary><c>inherit</c> removes the key.</summary>
     public void SetNodeTime(string id, string time) { EnsureEditable(); SetTime(FindNode(id), time); }
@@ -445,6 +458,25 @@ public sealed class FlowDocument
             return writer.ToString().TrimEnd();
         }
         finally { if (map is not null && style is { } original) map.Style = original; }
+    }
+
+    private static string DumpFlow(YamlNode node)
+    {
+        var map = node as YamlMappingNode; var seq = node as YamlSequenceNode;
+        var mapStyle = map?.Style; var seqStyle = seq?.Style;
+        if (map is not null) map.Style = MappingStyle.Flow;
+        if (seq is not null) seq.Style = SequenceStyle.Flow;
+        try
+        {
+            using var writer = new StringWriter(CultureInfo.InvariantCulture);
+            new YamlStream(new YamlDocument(node)).Save(writer, false);
+            return writer.ToString().Trim();
+        }
+        finally
+        {
+            if (map is not null && mapStyle is { } m) map.Style = m;
+            if (seq is not null && seqStyle is { } s) seq.Style = s;
+        }
     }
 
     /// <summary>First and last line of each element: a block element ends on the line before the next one starts.</summary>
