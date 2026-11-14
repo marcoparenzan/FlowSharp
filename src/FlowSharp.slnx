@@ -1,0 +1,26 @@
+<Solution>
+  <Folder Name="/FlowSharp.Connectors.OpcUa/">
+    <Project Path="FlowSharp.Connectors.OpcUa/FlowSharp.Connectors.OpcUa/FlowSharp.Connectors.OpcUa.csproj" />
+  </Folder>
+  <Folder Name="/FlowSharp.OpcUa.Tests/">
+    <Project Path="FlowSharp.OpcUa.Tests/FlowSharp.OpcUa.Tests/FlowSharp.OpcUa.Tests.csproj" />
+  </Folder>
+  <Folder Name="/FlowSharp.Spike.Tests/">
+    <Project Path="FlowSharp.Spike.Tests/FlowSharp.Spike.Tests/FlowSharp.Spike.Tests.csproj" />
+  </Folder>
+  <Folder Name="/FlowSharp.Spike/">
+    <Project Path="FlowSharp.Spike/FlowSharp.Spike/FlowSharp.Spike.csproj" />
+  </Folder>
+  <Project Path="FlowSharp.Connectors.Folder/FlowSharp.Connectors.Folder.csproj" />
+  <Project Path="FlowSharp.Connectors.Http/FlowSharp.Connectors.Http.csproj" />
+  <Project Path="FlowSharp.Connectors.Mqtt/FlowSharp.Connectors.Mqtt.csproj" />
+  <Project Path="FlowSharp.Core/FlowSharp.Core.csproj" />
+  <Project Path="FlowSharp.Flows/FlowSharp.Flows.csproj" />
+  <Project Path="FlowSharp.Folder.Tests/FlowSharp.Folder.Tests.csproj" />
+  <Project Path="FlowSharp.Host/FlowSharp.Host.csproj" />
+  <Project Path="FlowSharp.Http.Tests/FlowSharp.Http.Tests.csproj" />
+  <Project Path="FlowSharp.Mqtt.Tests/FlowSharp.Mqtt.Tests.csproj" />
+  <Project Path="FlowSharp.Runtime/FlowSharp.Runtime.csproj" />
+  <Project Path="FlowSharp.Scripting.QBSharp/FlowSharp.Scripting.QBSharp.csproj" />
+  <Project Path="FlowSharp.Tests/FlowSharp.Tests.csproj" />
+</Solution>

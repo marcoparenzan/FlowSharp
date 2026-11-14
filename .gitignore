@@ -1,0 +1,15 @@
+bin/
+obj/
+.vs/
+.claude/
+*.user
+artifacts/
+samples/navierstokes/out/
+
+.ralfai/
+
+# VS Code extension build output and dependencies
+node_modules/
+out/
+*.vsix
+

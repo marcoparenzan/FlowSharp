@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <BaseOutputPath>D:\Dev\BuildArtifacts\FlowSharp\$(MSBuildProjectName)\bin\</BaseOutputPath>
+    <BaseIntermediateOutputPath>D:\Dev\BuildArtifacts\FlowSharp\$(MSBuildProjectName)\obj\</BaseIntermediateOutputPath>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors><EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression><Copyright>Copyright (c) 2026 Marco Parenzan</Copyright>
+    <Version>0.2.0-net11-preview.6</Version>
+    <PackageOutputPath>D:\Dev\NuGetLocalFeed</PackageOutputPath>
+  </PropertyGroup>
+</Project>

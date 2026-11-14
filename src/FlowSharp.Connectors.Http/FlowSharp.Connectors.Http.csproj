@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><PackageLicenseExpression>MIT</PackageLicenseExpression><Description>Embedded HTTP ingress, correlated responses and outbound HTTP nodes for FlowSharp.</Description></PropertyGroup>
+  <ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App"/><ProjectReference Include="../FlowSharp.Core/FlowSharp.Core.csproj"/><ProjectReference Include="../FlowSharp.Runtime/FlowSharp.Runtime.csproj"/></ItemGroup>
+</Project>

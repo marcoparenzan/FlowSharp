@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include="../FlowSharp.Core/FlowSharp.Core.csproj"/><PackageReference Include="QBSharp.Core" Version="0.7.0-net11-preview.1"/></ItemGroup></Project>
