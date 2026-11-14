@@ -26,7 +26,7 @@ else
     }
     else
     {
-        <table class="grid">
+        <table class="data overflow-hidden rounded-lg border border-edge bg-surface">
             <thead><tr><th>Project</th><th>Modified</th><th>Running</th><th></th></tr></thead>
             <tbody>
             @foreach (var project in projects)
@@ -45,8 +45,8 @@ else
 
     <h3>New project</h3>
     <div class="toolbar">
-        <input @bind="newName" @bind:event="oninput" placeholder="project-name" @onkeydown="OnKey" />
-        <button type="button" @onclick="Create">Create</button>
+        <input class="w-64" @bind="newName" @bind:event="oninput" placeholder="project-name" @onkeydown="OnKey" />
+        <button type="button" class="primary" @onclick="Create">Create</button>
     </div>
     @if (createError is not null)
     {

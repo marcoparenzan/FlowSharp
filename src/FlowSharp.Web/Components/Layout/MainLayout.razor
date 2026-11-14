@@ -2,7 +2,7 @@
 @inject FlowSharpWebOptions Options
 
 <header class="topbar">
-    <a class="brand" href="/">⬡ FlowSharp</a>
+    <a class="brand flex items-center gap-1.5 hover:no-underline" href="/"><span class="grid size-6 place-items-center rounded-md bg-gradient-to-br from-blue-500 to-violet-500 text-xs text-white">⬡</span>FlowSharp</a>
     <span class="badge @(Options.Mode == WebMode.Embedded ? "badge-embedded" : "badge-dev")">@(Options.Mode == WebMode.Embedded ? "Embedded" : "Development")</span>
     @if (Options.Mode == WebMode.Embedded)
     {
@@ -11,6 +11,6 @@
     <span class="spacer"></span>
     <a class="muted" href="/api/status">status</a>
 </header>
-<main class="page">
+<main class="page mx-auto max-w-[1600px]">
     @Body
 </main>

@@ -46,7 +46,7 @@ else
         }
 
         <h3>Nodes</h3>
-        <table class="grid">
+        <table class="data">
             <thead><tr><th>Node</th><th>Status</th><th class="num">Messages</th></tr></thead>
             <tbody>
             @foreach (var node in NodeNames())
@@ -62,7 +62,7 @@ else
         </table>
 
         <h3>Messages @(Entry.Trace.ShowsPayloads ? "" : "(payloads hidden)")</h3>
-        <table class="grid trace">
+        <table class="data trace">
             <thead><tr><th class="num">t (s)</th><th>Node</th><th>Port</th><th>Payload</th></tr></thead>
             <tbody>
             @foreach (var row in Entry.Trace.Latest(TraceRows))

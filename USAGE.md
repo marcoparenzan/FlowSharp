@@ -30,6 +30,8 @@ dotnet run --project src/FlowSharp.Web -- --FlowSharp:Mode=Embedded --FlowSharp:
 
 The project starts with the application on the real clock. The page is a read-only dashboard (state, nodes, message trace); `/healthz` is 200 only while the session is Running (use it for systemd/Docker); `/api/status` is JSON. Payloads are hidden unless `--FlowSharp:ShowPayloads=true`; `--FlowSharp:AllowControl=true` adds Pause/Resume/Stop. There is no editor and no `/api/projects` in this mode.
 
+Styling is Tailwind CSS v4. The source is `src/FlowSharp.Web/Styles/app.css`; `pwsh src/FlowSharp.Web/build-css.ps1` regenerates `wwwroot/css/app.css` (committed, so a normal build needs no node). Tailwind lives outside the repository: `cd D:\Dev\BuildArtifacts\tools\tailwind; npm i tailwindcss @tailwindcss/cli`.
+
 Browser check of the editor (needs Edge/Chrome, nothing is installed): `dotnet build src/FlowSharp.Web; pwsh src/FlowSharp.Web/js-tests/run-editor-e2e.ps1`.
 
 ## Numeric script steps (embedding library)
