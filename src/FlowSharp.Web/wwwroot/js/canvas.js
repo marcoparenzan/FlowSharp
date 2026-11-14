@@ -1,7 +1,7 @@
 // Interaction for the flow canvas. Blazor draws the nodes and edges; this module only handles gestures (pan, zoom, drag a node, drag a wire,
 // drop from the palette, Delete) and tells .NET what the user did. .NET owns the document: after each callback it re-renders the model.
 // While a node is dragged its edges are redrawn here from the node's data-x / data-y so they follow the pointer without a server round trip.
-import { edgePath, inputAnchor, outputAnchor, snap } from './geometry.js';
+import { edgePath, inputAnchor, outputAnchor, snap, timeAnchor, timeEdgePath, timeOnTop } from './geometry.js';
 
 const instances = new WeakMap();
 const NODE_MIME = 'application/x-flowsharp-node';
@@ -101,8 +101,8 @@ export function init(root, dotNet, readOnly) {
       if (!from) return;
       const [x1, y1] = outputAnchor(from.x, from.y, mode.index);
       mode.temp.setAttribute('d', edgePath(x1, y1, x, y));
-      world.querySelectorAll('.port.in.target').forEach((p) => p.classList.remove('target'));
-      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.port.in');
+      world.querySelectorAll('.port.target').forEach((p) => p.classList.remove('target'));
+      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.port.in, .port.time');
       if (over) over.classList.add('target');
     }
   };
@@ -117,8 +117,8 @@ export function init(root, dotNet, readOnly) {
       if (box) dotNet.invokeMethodAsync('OnNodeMoved', mode.id, box.x, box.y);
     } else if (mode.kind === 'wire') {
       mode.temp.remove();
-      world.querySelectorAll('.port.in.target').forEach((p) => p.classList.remove('target'));
-      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.port.in');
+      world.querySelectorAll('.port.target').forEach((p) => p.classList.remove('target'));
+      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.port.in, .port.time');
       const toNode = over?.closest('.node');
       if (over && toNode && !toNode.classList.contains('include')) {
         dotNet.invokeMethodAsync('OnEdgeCreated', mode.node, mode.port, toNode.dataset.node, over.dataset.port);
@@ -227,15 +227,22 @@ function applyTransform(root, state) {
 function redrawEdgesOf(world, nodeId) {
   const nodeAt = (id) => {
     const el = world.querySelector(`.node[data-node="${CSS.escape(id)}"]`);
-    return el ? [parseFloat(el.dataset.x), parseFloat(el.dataset.y)] : null;
+    return el ? [parseFloat(el.dataset.x), parseFloat(el.dataset.y), parseInt(el.dataset.inputs ?? '1', 10), parseInt(el.dataset.outputs ?? '1', 10)] : null;
   };
   for (const edge of world.querySelectorAll('path.edge[data-from-node]')) {
     if (edge.dataset.fromNode !== nodeId && edge.dataset.toNode !== nodeId) continue;
     const from = nodeAt(edge.dataset.fromNode), to = nodeAt(edge.dataset.toNode);
     if (!from || !to) continue;
     const [x1, y1] = outputAnchor(from[0], from[1], parseInt(edge.dataset.fromIndex, 10));
-    const [x2, y2] = inputAnchor(to[0], to[1], parseInt(edge.dataset.toIndex, 10));
-    const d = edgePath(x1, y1, x2, y2);
+    let d;
+    if (edge.dataset.toPort === 'time') {
+      const top = timeOnTop(y1, to[1], to[2], to[3]);
+      const [x2, y2] = timeAnchor(to[0], to[1], to[2], to[3], top);
+      d = timeEdgePath(x1, y1, x2, y2, top);
+    } else {
+      const [x2, y2] = inputAnchor(to[0], to[1], parseInt(edge.dataset.toIndex, 10));
+      d = edgePath(x1, y1, x2, y2);
+    }
     for (const p of world.querySelectorAll(`[data-edge="${CSS.escape(edge.dataset.edge)}"]`)) p.setAttribute('d', d);
   }
 }

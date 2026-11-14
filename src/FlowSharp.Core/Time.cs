@@ -26,7 +26,8 @@ public enum TimeParticipation { Inherit, Enable, Disable }
 /// <param name="Time">The activation.</param>
 /// <param name="State">A private copy of the component's state as it was before the instant.</param>
 /// <param name="Inputs">The last message received on each input port before the instant. Ports that never received a message are absent.</param>
-public sealed record StepInput(TimeEvent Time, JsonNode? State, IReadOnlyDictionary<string, FlowMessage> Inputs);
+/// <param name="Trigger">The message that arrived on the time port and caused this activation (the latest one, if several arrived at the same instant); null for clock-driven activations.</param>
+public sealed record StepInput(TimeEvent Time, JsonNode? State, IReadOnlyDictionary<string, FlowMessage> Inputs, FlowMessage? Trigger = null);
 
 /// <summary>A payload to send on a named output port at the end of the instant.</summary>
 public sealed record StepOutput(string Port, Payload Payload);

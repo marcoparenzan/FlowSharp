@@ -8,6 +8,7 @@ public sealed record NodeView(string Id, string Type, string Category, string La
     IReadOnlyList<string> Inputs, IReadOnlyList<string> Outputs, string Time, int Line, int EndLine)
 {
     public double Height => CanvasGeometry.NodeHeight(Inputs.Count, Outputs.Count);
+    public bool TimeDriven => NodeTemplates.IsTimeDriven(Type);
 }
 
 /// <summary>An edge. <paramref name="Derived"/> edges come from schema 1 <c>wires</c> and cannot be edited.

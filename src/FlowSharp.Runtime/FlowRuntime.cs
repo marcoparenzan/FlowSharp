@@ -35,6 +35,10 @@ public sealed class FlowRuntime : IAsyncDisposable
     private readonly object _completionLock = new();
     private TaskCompletionSource _idle = Completed();
     private long _pending;
+    /// <summary>Zero-delay chains of trigger edges are cut after this many activation rounds at one logical instant.</summary>
+    private const int MaxRoundsPerInstant = 1000;
+    private DateTimeOffset _roundInstant;
+    private int _roundCount;
     private long _debugCount;
     private long _droppedCount;
     private bool _started;
@@ -172,13 +176,20 @@ public sealed class FlowRuntime : IAsyncDisposable
                 if (!_successors.TryGetValue(edge.From.Node, out var next)) _successors[edge.From.Node] = next = [];
                 next.Add(edge.To.Node);
             }
+            // A time-driven component with an edge on its time port is trigger-driven: the clock no longer activates it, each arriving message does.
+            var triggered = _routes.Values.SelectMany(x => x).Where(e => e.To.Port == FlowGraph.TimePort).Select(e => e.To.Node).ToHashSet(StringComparer.Ordinal);
             foreach (var slot in _slots.Values)
             {
                 slot.Node = _factory?.Invoke(slot.Context) ?? await CreateNodeAsync(slot.Context, ct);
                 if (slot.Node is IStepComponent step)
                 {
-                    slot.Step = new StepState(step, slot.Definition);
-                    if (step.FirstActivation) Schedule(slot.Definition.Id, _start);
+                    slot.Step = new StepState(step, slot.Definition) { Triggered = triggered.Contains(slot.Definition.Id) };
+                    if (step.FirstActivation && !slot.Step.Triggered) Schedule(slot.Definition.Id, _start);
+                }
+                else if (triggered.Contains(slot.Definition.Id))
+                {
+                    var edge = _routes.Values.SelectMany(x => x).First(e => e.To.Node == slot.Definition.Id && e.To.Port == FlowGraph.TimePort);
+                    throw new FlowDiagnosticException(edge.Source, "TIME_PORT", $"Node '{slot.Definition.Id}' ({slot.Definition.Type}) is not time-driven, so its time port cannot be wired; it already reacts to its messages.");
                 }
             }
             foreach (var edge in _routes.Values.SelectMany(x => x))
@@ -309,6 +320,13 @@ public sealed class FlowRuntime : IAsyncDisposable
         lock (_scheduleLock)
             while (_schedule.TryPeek(out var id, out var key) && key.At <= at) { _schedule.Dequeue(); due.Add(id); }
         if (_clock.IsSimulated) _now = at;
+        // Trigger edges allow zero-delay loops between time-driven components: bound the rounds at one instant.
+        if (at == _roundInstant) _roundCount++; else { _roundInstant = at; _roundCount = 1; }
+        if (_roundCount > MaxRoundsPerInstant)
+        {
+            foreach (var id in due) { PublishStatus(new(id, "error", "ZERO_DELAY_LOOP")); _slots[id].Step?.TakeTrigger(); }
+            return;
+        }
         // Components whose time participation is disabled skip this instant: not stepped, not counted, periodic schedule kept on its grid.
         var work = new List<Slot>();
         foreach (var id in due)
@@ -316,7 +334,7 @@ public sealed class FlowRuntime : IAsyncDisposable
             var slot = _slots[id];
             if (IsTimeEnabled(slot)) { work.Add(slot); continue; }
             lock (_scheduleLock) { slot.Step!.Skipped = true; if (slot.Step.Component.Period is not { } p || p <= TimeSpan.Zero) slot.Step.Dropped = true; }
-            if (slot.Step!.Component.Period is { } period && period > TimeSpan.Zero) Schedule(id, at + period);
+            if (!slot.Step!.Triggered && slot.Step.Component.Period is { } period && period > TimeSpan.Zero) Schedule(id, at + period);
         }
         if (work.Count == 0) return;
         // (1) freeze
@@ -329,7 +347,7 @@ public sealed class FlowRuntime : IAsyncDisposable
             bool resumed;
             lock (_scheduleLock) { resumed = step.Skipped; step.Skipped = false; }
             var time = new TimeEvent(at, step.Last is { } last ? at - last : TimeSpan.Zero, step.Count, resumed);
-            try { results[i] = await step.Component.StepAsync(new StepInput(time, step.State?.DeepClone(), frozen[i]), ct); }
+            try { results[i] = await step.Component.StepAsync(new StepInput(time, step.State?.DeepClone(), frozen[i], step.TakeTrigger()), ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception error)
             {
@@ -343,6 +361,7 @@ public sealed class FlowRuntime : IAsyncDisposable
             var step = work[i].Step!;
             step.Last = at; step.Count++;
             if (results[i] is { } result) step.State = result.State;
+            if (step.Triggered) continue;   // trigger-driven: no period and no self-scheduled activation
             if (step.Component.Period is { } period && period > TimeSpan.Zero) Schedule(work[i].Definition.Id, at + period);
             if (results[i]?.NextIn is { } next && next > TimeSpan.Zero) Schedule(work[i].Definition.Id, at + next);
         }
@@ -450,6 +469,14 @@ public sealed class FlowRuntime : IAsyncDisposable
         finally { if (!accepted) CompletePending(); }
     }
 
+    /// <summary>A message on a time port: the component is activated at the current instant, carrying the message (the clock no longer activates it).</summary>
+    private void Trigger(Slot slot, FlowMessage owned)
+    {
+        owned = owned with { LogicalTime = owned.LogicalTime ?? Now, ReceivedAt = _clock.Provider.GetUtcNow() };
+        slot.Step!.SetTrigger(owned);
+        Schedule(slot.Definition.Id, Now, wake: true);
+    }
+
     private async ValueTask SendAsync(NodeDefinition source, int port, FlowMessage message, CancellationToken ct)
     {
         if (port < 0 || port >= source.Outputs) throw new RouteException("INVALID_PORT");
@@ -458,7 +485,11 @@ public sealed class FlowRuntime : IAsyncDisposable
         // Clone every branch before waiting on any mailbox: mutations after Send begins cannot leak to later branches.
         // A forward edge delivers the message unchanged to its target input port, in edge order.
         var deliveries = edges.Select(e => (e, _slots[e.To.Node], message.DeepClone() with { Hops = message.Hops + 1, Port = e.To.Port })).ToArray();
-        foreach (var (edge, slot, owned) in deliveries) await EnqueueAsync(slot, owned, ct, _cyclicEdges.Contains(edge.Id));
+        foreach (var (edge, slot, owned) in deliveries)
+        {
+            if (edge.To.Port == FlowGraph.TimePort) Trigger(slot, owned);
+            else await EnqueueAsync(slot, owned, ct, _cyclicEdges.Contains(edge.Id));
+        }
     }
 
     private async Task WorkAsync(Slot slot)
@@ -571,6 +602,11 @@ public sealed class FlowRuntime : IAsyncDisposable
         public bool Skipped { get; set; }
         /// <summary>A one-shot-driven component lost its pending request while disabled and needs re-arming on enable.</summary>
         public bool Dropped { get; set; }
+        /// <summary>The time port has an edge: activated by the messages that arrive there, not by the clock.</summary>
+        public bool Triggered { get; init; }
+        private FlowMessage? _trigger;
+        public void SetTrigger(FlowMessage message) { lock (_gate) _trigger = message; }
+        public FlowMessage? TakeTrigger() { lock (_gate) { var t = _trigger; _trigger = null; return t; } }
         public void Latch(FlowMessage message)
         {
             lock (_gate) _pending[message.Port ?? definition.InputNames[0]] = message;

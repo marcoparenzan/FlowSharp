@@ -26,4 +26,15 @@ export function edgePath(x1, y1, x2, y2) {
   return `M ${fmt(x1)} ${fmt(y1)} C ${fmt(x1 + control)} ${fmt(y1)}, ${fmt(x2 - control)} ${fmt(y2)}, ${fmt(x2)} ${fmt(y2)}`;
 }
 
+/** The time handle of a node: top or bottom centre (the same port; an edge uses the one nearer to its source). */
+export const timeAnchor = (x, y, inputs, outputs, top) => [x + NodeWidth / 2, top ? y : y + nodeHeight(inputs, outputs)];
+export const timeOnTop = (sourceY, y, inputs, outputs) => sourceY <= y + nodeHeight(inputs, outputs) / 2;
+
+/** A cubic curve leaving (x1, y1) to the right and entering a time handle (x2, y2) vertically, from above or from below. */
+export function timeEdgePath(x1, y1, x2, y2, top) {
+  const horizontal = Math.abs(x2 - x1) * 0.3 + 40;
+  const vertical = Math.abs(y2 - y1) * 0.3 + 40;
+  return `M ${fmt(x1)} ${fmt(y1)} C ${fmt(x1 + horizontal)} ${fmt(y1)}, ${fmt(x2)} ${fmt(top ? y2 - vertical : y2 + vertical)}, ${fmt(x2)} ${fmt(y2)}`;
+}
+
 export const snap = (value, grid = 10) => Math.round(value / grid) * grid;

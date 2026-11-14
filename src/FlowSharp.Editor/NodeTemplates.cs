@@ -27,5 +27,8 @@ public static class NodeTemplates
 
     public static NodeTemplate? Find(string type) => All.FirstOrDefault(t => t.Type == type);
 
+    /// <summary>Types that implement a time-driven component: they have a time port (top and bottom of the node) that an output can be wired to.</summary>
+    public static bool IsTimeDriven(string? type) => type is "pid" or "first-order" or "script-step";
+
     public static string CategoryOf(string type) => Find(type)?.Category ?? "other";
 }

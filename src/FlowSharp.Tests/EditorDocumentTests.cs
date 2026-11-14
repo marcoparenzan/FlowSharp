@@ -39,6 +39,43 @@ public sealed class EditorDocumentTests
           - { id: e2, from: { node: split, port: hot }, to: { node: mix, port: a } }
         """;
 
+    // ---- time port ----------------------------------------------------------------------------------------------------
+
+    private const string WithPid = """
+        schema: 2
+        nodes:
+          - { id: src, type: inject, once: true, payload: 1, ui: { x: 40, y: 40 } }
+          - { id: ctl, type: pid, inputs: [setpoint, measure], periodMs: 100, ui: { x: 300, y: 40 } }
+          - { id: log, type: debug, ui: { x: 600, y: 40 } }
+        """;
+
+    [Fact]
+    public async Task An_output_can_be_connected_to_the_time_port_of_a_time_driven_node()
+    {
+        var doc = Doc(WithPid);
+        Assert.True(doc.View().Nodes.Single(n => n.Id == "ctl").TimeDriven);
+        Assert.False(doc.View().Nodes.Single(n => n.Id == "log").TimeDriven);
+        var id = doc.AddEdge("src", null, "ctl", "time");
+        Assert.Equal("src.out--ctl.time", id);
+        var edge = doc.View().Edges.Single(e => e.Id == id);
+        Assert.Equal("time", edge.ToPort);
+        Assert.True(edge.Resolved);
+        Assert.Contains("port: time", doc.Yaml);
+        var flow = await Load(doc);   // the real loader accepts it
+        Assert.Equal("time", flow.Edges.Single().To.Port);
+        // the same ports twice are refused; the data port of the same node is a different port and is allowed
+        Assert.Throws<FlowEditException>(() => doc.AddEdge("src", null, "ctl", "time"));
+        doc.AddEdge("src", null, "ctl", "setpoint");
+        Assert.Equal(2, doc.View().Edges.Count);
+    }
+
+    [Fact]
+    public void A_node_that_is_not_time_driven_has_no_time_port()
+    {
+        var doc = Doc(WithPid);
+        var error = Assert.Throws<FlowEditException>(() => doc.AddEdge("src", null, "log", "time"));
+        Assert.Contains("not time-driven", error.Message);
+    }
     // ---- view ------------------------------------------------------------------------------------------------------
 
     [Fact]

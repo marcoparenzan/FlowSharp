@@ -69,6 +69,7 @@ public sealed class BrowserScriptTests
             cases.Add(["output", X(), X(), rng.Next(0, 6)]);
             cases.Add(["input", X(), X(), rng.Next(0, 6)]);
             cases.Add(["path", X(), X(), X(), X()]);
+            cases.Add(["time", X(), X(), rng.Next(1, 5), rng.Next(1, 5), X(), rng.Next(0, 2)]);   // x, y, inputs, outputs, source y, 0/1 (unused: the side is derived)
         }
 
         var expected = cases.Select(c =>
@@ -84,6 +85,7 @@ public sealed class BrowserScriptTests
                 "output" => Pair(CanvasGeometry.OutputAnchor(D(1), D(2), I(3))),
                 "input" => Pair(CanvasGeometry.InputAnchor(D(1), D(2), I(3))),
                 "path" => CanvasGeometry.EdgePath(D(1), D(2), D(3), D(4)),
+                "time" => TimeCase(D(1), D(2), I(3), I(4), D(5)),
                 _ => throw new InvalidOperationException(fn)
             };
         }).ToArray();
@@ -94,6 +96,14 @@ public sealed class BrowserScriptTests
         Assert.Equal(expected.Length, actual.Length);
         for (var i = 0; i < expected.Length; i++)
             Assert.True(expected[i] == actual[i], $"case {i} {JsonSerializer.Serialize(cases[i])}: server '{expected[i]}' vs browser '{actual[i]}'");
+    }
+
+    /// <summary>Side by source height, handle position, and the entering curve: the whole time-handle path of an edge, as one line.</summary>
+    private static string TimeCase(double x, double y, int inputs, int outputs, double sourceY)
+    {
+        var top = CanvasGeometry.TimeOnTop(sourceY, y, inputs, outputs);
+        var (ax, ay) = CanvasGeometry.TimeAnchor(x, y, inputs, outputs, top);
+        return (top ? "top " : "bottom ") + Pair((ax, ay)) + " " + CanvasGeometry.TimeEdgePath(x - 120, sourceY, ax, ay, top);
     }
 
     private static string Pair((double X, double Y) p) => CanvasGeometry.Fmt(p.X) + " " + CanvasGeometry.Fmt(p.Y);

@@ -107,6 +107,8 @@
   .port { @apply absolute -mt-1.5 size-3 cursor-crosshair rounded-full border-2 border-slate-400 bg-canvas transition-colors; }
   .port.in { @apply -left-[7px]; } .port.out { @apply -right-[7px]; }
   .port:hover, .port.target { @apply border-brand bg-brand; }
+  .port.time { @apply left-1/2 -ml-1.5 mt-0 rotate-45 rounded-[3px] border-violet-400; }
+  .port.time.top { @apply -top-[7px]; } .port.time.bottom { @apply -bottom-[7px]; }
   .port-label { @apply pointer-events-none absolute -top-1 whitespace-nowrap text-[10px] text-dim; }
   .port.in .port-label { @apply left-4; } .port.out .port-label { @apply right-4; }
 

@@ -87,6 +87,10 @@ else if (SelectedKind == "edge" && View.Edges.FirstOrDefault(e => e.Id == Select
     <h3>Edge</h3>
     <label class="field"><span>Id</span><input value="@edge.Id" disabled /></label>
     <p class="mono">@edge.FromNode<span class="muted">.@edge.FromPort</span>  →  @edge.ToNode<span class="muted">.@edge.ToPort</span></p>
+    @if (edge.ToPort == "time")
+    {
+        <p class="muted"><strong>Trigger.</strong> Each message on this edge activates <strong>@edge.ToNode</strong> at the current instant, with the message attached. A node with an edge on its time port no longer follows the clock (its period is ignored).</p>
+    }
     <p class="muted">Type <strong>@edge.Type</strong>. Only <code>forward</code> (pass the message on unchanged) is implemented: any other type loads, but is refused when the flow starts.</p>
     @if (edge.Derived)
     {

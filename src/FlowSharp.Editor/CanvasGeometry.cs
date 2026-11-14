@@ -23,6 +23,21 @@ public static class CanvasGeometry
     public static (double X, double Y) OutputAnchor(double nodeX, double nodeY, int index) => (nodeX + NodeWidth, nodeY + PortY(index));
     public static (double X, double Y) InputAnchor(double nodeX, double nodeY, int index) => (nodeX, nodeY + PortY(index));
 
+    /// <summary>The time handle of a node: top or bottom centre. Both are the same port; an edge uses the one nearer to its source.</summary>
+    public static (double X, double Y) TimeAnchor(double nodeX, double nodeY, int inputs, int outputs, bool top) =>
+        (nodeX + NodeWidth / 2, top ? nodeY : nodeY + NodeHeight(inputs, outputs));
+
+    /// <summary>True when an edge coming from <paramref name="sourceY"/> should enter the node by its top time handle.</summary>
+    public static bool TimeOnTop(double sourceY, double nodeY, int inputs, int outputs) => sourceY <= nodeY + NodeHeight(inputs, outputs) / 2;
+
+    /// <summary>An SVG cubic curve leaving (x1, y1) to the right and entering a time handle (x2, y2) vertically: from above, or from below.</summary>
+    public static string TimeEdgePath(double x1, double y1, double x2, double y2, bool top)
+    {
+        var horizontal = Math.Abs(x2 - x1) * 0.3 + 40;
+        var vertical = Math.Abs(y2 - y1) * 0.3 + 40;
+        return $"M {Fmt(x1)} {Fmt(y1)} C {Fmt(x1 + horizontal)} {Fmt(y1)}, {Fmt(x2)} {Fmt(top ? y2 - vertical : y2 + vertical)}, {Fmt(x2)} {Fmt(y2)}";
+    }
+
     /// <summary>An SVG cubic curve leaving (x1, y1) to the right and entering (x2, y2) from the left.</summary>
     public static string EdgePath(double x1, double y1, double x2, double y2)
     {

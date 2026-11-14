@@ -70,6 +70,9 @@ public sealed record FlowDefinition(string Name, IReadOnlyList<NodeDefinition> N
 public static class FlowGraph
 {
     public static IReadOnlyList<string> DefaultInputs { get; } = ["in"];
+    /// <summary>The reserved time input of a time-driven component. Never declared in <c>inputs</c>; an edge may target it, which turns the component
+    /// from clock-driven into trigger-driven (each arriving message activates it at the current instant).</summary>
+    public const string TimePort = "time";
     public static IReadOnlyList<string> DefaultOutputs(int count) =>
         count == 1 ? ["out"] : Enumerable.Range(1, Math.Max(count, 0)).Select(i => "out" + i).ToArray();
 
@@ -97,7 +100,7 @@ public static class FlowGraph
             if (!nodes.TryGetValue(edge.From.Node, out var from)) throw new FlowDiagnosticException(edge.Source, "TARGET", "Edge source node does not exist.");
             if (!nodes.TryGetValue(edge.To.Node, out var to)) throw new FlowDiagnosticException(edge.Source, "TARGET", "Edge target node does not exist.");
             if (!from.OutputNames.Contains(edge.From.Port, StringComparer.Ordinal)) throw new FlowDiagnosticException(edge.Source, "PORTS", "Edge source port is not an output of its node.");
-            if (!to.InputNames.Contains(edge.To.Port, StringComparer.Ordinal)) throw new FlowDiagnosticException(edge.Source, "PORTS", "Edge target port is not an input of its node.");
+            if (edge.To.Port != TimePort && !to.InputNames.Contains(edge.To.Port, StringComparer.Ordinal)) throw new FlowDiagnosticException(edge.Source, "PORTS", "Edge target port is not an input of its node.");
         }
         return edges;
     }
@@ -132,6 +135,7 @@ public static class FlowGraph
         var set = new HashSet<string>(StringComparer.Ordinal);
         foreach (var name in names)
             if (string.IsNullOrWhiteSpace(name) || !set.Add(name)) throw new FlowDiagnosticException(source, "PORTS", $"Duplicate or empty {kind} port name.");
+        if (kind == "input" && set.Contains(TimePort)) throw new FlowDiagnosticException(source, "PORTS", "The input name 'time' is reserved for the time port.");
     }
 }
 

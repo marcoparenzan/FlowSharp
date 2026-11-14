@@ -268,6 +268,31 @@ await step('Run on a simulated clock starts a session, steps advance it, Stop en
   await until(async () => (await text('.run-tab .muted:last-child'))?.includes('Nothing is running') || (await count('.state-running')) === 0, 'the session to stop');
 });
 
+await step('a time-driven node has a time port on top and bottom; wiring an output to it makes a trigger edge', async () => {
+  await click('.tabs button:nth-child(1)');
+  await until(() => count('.flow-canvas'), 'the canvas');
+  const before = await count('.node:not(.include)');
+  await click('[data-node-type="pid"]');
+  await until(async () => (await count('.node:not(.include)')) === before + 1, 'the PID node');
+  const id = await evaluate(`document.querySelector('.node.selected')?.dataset.node`);
+  if (!id) throw new Error('the new node is not selected');
+  if ((await count(`${nodeSel(id)} .port.time`)) !== 2) throw new Error('a PID needs two time handles (top and bottom)');
+  if ((await count(`${nodeSel('source')} .port.time`)) !== 0) throw new Error('an inject node has no time port');
+  const from = await box(`${nodeSel('source')} .port.out`);
+  const to = await box(`${nodeSel(id)} .port.time.top`);
+  await drag({ x: from.cx, y: from.cy }, { x: to.cx, y: to.cy });
+  await until(() => count('path.edge[data-to-port="time"]'), 'a trigger edge on the time port');
+  // the edge ends exactly on a time handle of that node (top or bottom centre)
+  const ends = await evaluate(`(() => { const e = document.querySelector('path.edge[data-to-port="time"]'); const n = document.querySelector('.node[data-node="${id}"]'); return { d: e.getAttribute('d'), x: +n.dataset.x, y: +n.dataset.y, h: n.offsetHeight }; })()`);
+  const cx = ends.x + 90;
+  if (!(ends.d.endsWith(`${cx} ${ends.y}`) || ends.d.endsWith(`${cx} ${ends.y + ends.h}`))) throw new Error('the edge does not end on a time handle: ' + ends.d + ' node ' + JSON.stringify(ends));
+  await click('.tabs button:nth-child(2)');
+  const yaml = await until(() => evaluate(`document.querySelector('.yaml-box')?.value`), 'the YAML');
+  if (!/port: time/.test(yaml)) throw new Error('the trigger edge is not in the YAML:\n' + yaml);
+  await click('.tabs button:nth-child(1)');
+  await until(() => count('.flow-canvas'), 'the canvas again');
+  await shot('08-time-port');
+});
 await step('the page reported no errors during the whole session', async () => { if (problems.length) throw new Error(problems.join('\n')); });
 
 console.log('\n' + results.filter((r) => r.ok).length + ' of ' + results.length + ' steps passed.');

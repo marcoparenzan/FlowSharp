@@ -103,6 +103,7 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
     {
         if (port is null)
             return names.Count == 1 ? names[0] : throw at.File.Error(at.Node, "PORTS", $"The node has several {kind} ports; name the port.");
+        if (kind == "input" && port == FlowGraph.TimePort) return port;   // the reserved time port: valid on any node here; the runtime refuses it on nodes that are not time-driven
         return names.Contains(port, StringComparer.Ordinal) ? port : throw at.File.Error(at.Node, "PORTS", $"Unknown {kind} port.");
     }
 

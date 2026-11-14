@@ -126,14 +126,19 @@ public sealed class FlowDocument
         EnsureEditable();
         var from = FindNode(fromNode); var to = FindNode(toNode);
         var outputs = Outputs(from); var inputs = Inputs(to);
-        var fp = ResolvePort(fromNode, fromPort, outputs, "output"); var tp = ResolvePort(toNode, toPort, inputs, "input");
+        var timePort = toPort == FlowGraph.TimePort;
+        if (timePort && !NodeTemplates.IsTimeDriven(Text(Get(to, "type"))))
+            throw new FlowEditException($"'{toNode}' is not time-driven (pid, first-order, script-step): only those have a time port.");
+        var fp = ResolvePort(fromNode, fromPort, outputs, "output"); var tp = timePort ? FlowGraph.TimePort : ResolvePort(toNode, toPort, inputs, "input");
         foreach (var existing in EdgeMaps())
         {
             var (ef, efp) = Endpoint(Get(existing, "from")); var (et, etp) = Endpoint(Get(existing, "to"));
-            if (ef == fromNode && et == toNode && (efp ?? fp) == fp && (etp ?? tp) == tp) throw new FlowEditException("These ports are already connected.");
+            var sameTarget = timePort ? etp == FlowGraph.TimePort : etp != FlowGraph.TimePort && (etp ?? tp) == tp;
+            if (ef == fromNode && et == toNode && (efp ?? fp) == fp && sameTarget) throw new FlowEditException("These ports are already connected.");
         }
         var edge = new YamlMappingNode(S("id"), S(UniqueId(FlowGraph.WireEdgeId(fromNode, fp, toNode, tp))),
-            S("from"), MakeEndpoint(fromNode, fp, outputs), S("to"), MakeEndpoint(toNode, tp, inputs)) { Style = MappingStyle.Flow };
+            S("from"), MakeEndpoint(fromNode, fp, outputs),
+            S("to"), timePort ? new YamlMappingNode(S("node"), S(toNode), S("port"), S(FlowGraph.TimePort)) { Style = MappingStyle.Flow } : MakeEndpoint(toNode, tp, inputs)) { Style = MappingStyle.Flow };
         EnsureSequence("edges").Add(edge);
         return Text(Get(edge, "id"))!;
     }
@@ -274,6 +279,7 @@ public sealed class FlowDocument
         if (byId.TryGetValue(node, out var view))
         {
             var ports = output ? view.Outputs : view.Inputs;
+            if (!output && port == FlowGraph.TimePort) { resolvedPort = port; ok = view.TimeDriven; return; }   // the reserved time port
             if (port is null) { ok = ports.Count == 1; resolvedPort = ok ? ports[0] : ""; return; }
             resolvedPort = port; ok = ports.Contains(port); return;
         }
