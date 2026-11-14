@@ -1,5 +1,7 @@
 # Usage
 
+Development note: simulated event propagation now runs when AdvanceAsync or DrainAsync drives the scheduler, not on background node workers. Step A is verified; simulated Block queues are unbounded, DropOldest remains bounded and real-clock behavior is unchanged. No new YAML options or snapshot APIs are available.
+
 ## Installation
 
 Prerequisites: Windows with .NET SDK 11, and `QBSharp.Core 0.7.0-net11-preview.1` in `D:\Dev\NuGetLocalFeed`. No global tools, brokers, Node.js or editor are required.

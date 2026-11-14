@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $Browser) { throw 'No Edge or Chrome found.' }
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..\..\..')
 $webProject = Join-Path $repo 'src\FlowSharp.Web'
-$dll = Get-ChildItem 'D:\Dev\BuildArtifacts\FlowSharp\FlowSharp.Web' -Recurse -Filter FlowSharp.Web.dll | Where-Object FullName -match 'debug' | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+$dll = Get-ChildItem 'D:\Dev\BuildArtifacts\FlowSharp\FlowSharp.Web' -Recurse -Filter FlowSharp.Web.dll | Where-Object { $_.FullName -match '[\\/]bin[\\/]Debug[\\/]' -and (Test-Path (Join-Path $_.DirectoryName 'FlowSharp.Web.runtimeconfig.json')) } | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 if (-not $dll) { throw 'Build src/FlowSharp.Web first.' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $work = Join-Path $Out $stamp; $config = Join-Path $work 'config'; $shots = Join-Path $work 'shots'

@@ -39,6 +39,9 @@ public sealed class FlowRuntime : IAsyncDisposable
     private const int MaxRoundsPerInstant = 1000;
     private DateTimeOffset _roundInstant;
     private int _roundCount;
+    private sealed record Delivery(FlowMessage Message, string Sender, long Sequence);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _senderSequences = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _roundGate = new(1, 1);
     private long _debugCount;
     private long _droppedCount;
     private bool _started;
@@ -138,6 +141,35 @@ public sealed class FlowRuntime : IAsyncDisposable
     }
     public async Task DrainAsync(CancellationToken ct = default)
     {
+        if (_clock.IsSimulated)
+        {
+            await _roundGate.WaitAsync(ct);
+            try
+            {
+                var rounds = 0;
+                while (true)
+                {
+                    var batch = new List<(Slot Slot, FlowMessage Message, string Sender, long Sequence)>();
+                    foreach (var slot in _slots.Values.OrderBy(s => s.Definition.Id, StringComparer.Ordinal))
+                        while (slot.Mailbox.Reader.TryRead(out var delivery))
+                            batch.Add((slot, delivery.Message, delivery.Sender, delivery.Sequence));
+                    if (batch.Count == 0) return;
+                    if (++rounds > MaxRoundsPerInstant)
+                    {
+                        foreach (var delivery in batch)
+                        {
+                            PublishStatus(new(delivery.Slot.Definition.Id, "error", "ZERO_DELAY_LOOP"));
+                            CompletePending();
+                        }
+                        return;
+                    }
+                    foreach (var delivery in batch.OrderBy(d => d.Slot.Definition.Id, StringComparer.Ordinal)
+                        .ThenBy(d => d.Sender, StringComparer.Ordinal).ThenBy(d => d.Sequence))
+                        await HandleMessageAsync(delivery.Slot, delivery.Message);
+                }
+            }
+            finally { _roundGate.Release(); }
+        }
         Task idle;
         lock (_completionLock) idle = _idle.Task;
         await idle.WaitAsync(ct);
@@ -163,7 +195,7 @@ public sealed class FlowRuntime : IAsyncDisposable
                 var nodeContext = MakeStore(Path.Combine("nodes", ContextStore.SafeName(_flow.Name)), definition.Id);
                 await nodeContext.InitializeAsync(ct);
                 var context = new RuntimeContext(this, definition, new(nodeContext, flowContext, globalContext), _logs.CreateLogger("FlowSharp.Node"));
-                _slots.Add(definition.Id, new Slot(definition, context));
+                _slots.Add(definition.Id, new Slot(definition, context, _clock.IsSimulated));
             }
             // Every flow runs as nodes + edges, whether it was written with explicit edges or with wires.
             foreach (var edge in FlowGraph.Resolve(_flow))
@@ -195,7 +227,8 @@ public sealed class FlowRuntime : IAsyncDisposable
             foreach (var edge in _routes.Values.SelectMany(x => x))
                 if (Reaches(edge.To.Node, edge.From.Node, [])) _cyclicEdges.Add(edge.Id);
             _started = true;
-            foreach (var slot in _slots.Values) slot.Worker = WorkAsync(slot);
+            if (!_clock.IsSimulated)
+                foreach (var slot in _slots.Values) slot.Worker = WorkAsync(slot);
             foreach (var slot in _slots.Values.OrderBy(s => s.Node!.IsSource)) await slot.Node!.StartAsync(ct);
             lock (_scheduleLock) _state = (int)FlowSessionState.Running;
             if (!_clock.IsSimulated && _slots.Values.Any(s => s.Step is not null)) _timeLoop = RealTimeLoopAsync();
@@ -424,11 +457,12 @@ public sealed class FlowRuntime : IAsyncDisposable
         await EnqueueAsync(slot, message.DeepClone(), ct);
     }
 
-    private async ValueTask EnqueueAsync(Slot slot, FlowMessage owned, CancellationToken ct, bool failOnFull = false)
+    private async ValueTask EnqueueAsync(Slot slot, FlowMessage owned, CancellationToken ct, bool failOnFull = false, string sender = "")
     {
         owned = owned with { LogicalTime = owned.LogicalTime ?? Now, ReceivedAt = _clock.Provider.GetUtcNow() };
         // Step components do not process messages: the last message per input port is latched for the next instant.
         if (slot.Step is { } step) { step.Latch(owned); return; }
+        var delivery = new Delivery(owned, sender, _senderSequences.AddOrUpdate(sender, 0, (_, sequence) => sequence + 1));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
         AddPending();
         var accepted = false;
@@ -444,10 +478,10 @@ public sealed class FlowRuntime : IAsyncDisposable
                 linked.Token.ThrowIfCancellationRequested();
                 if (slot.Definition.MailboxPolicy == MailboxPolicy.DropOldest)
                 {
-                    while (!slot.Mailbox.Writer.TryWrite(owned))
+                    while (!slot.Mailbox.Writer.TryWrite(delivery))
                     {
                         linked.Token.ThrowIfCancellationRequested();
-                        if (slot.Mailbox.Reader.TryRead(out _))
+                        if (slot.Mailbox.Reader.TryRead(out var discarded))
                         {
                             Interlocked.Increment(ref _droppedCount);
                             PublishStatus(new(slot.Definition.Id, "dropped", "MAILBOX_DROP_OLDEST"));
@@ -459,14 +493,17 @@ public sealed class FlowRuntime : IAsyncDisposable
                 }
                 else if (failOnFull)
                 {
-                    if (!slot.Mailbox.Writer.TryWrite(owned)) throw new RouteException("CYCLIC_BACKPRESSURE");
+                    if (!slot.Mailbox.Writer.TryWrite(delivery)) throw new RouteException("CYCLIC_BACKPRESSURE");
                 }
-                else await slot.Mailbox.Writer.WriteAsync(owned, linked.Token);
+                else await slot.Mailbox.Writer.WriteAsync(delivery, linked.Token);
                 accepted = true;
             }
             finally { slot.WriterGate.Release(); }
         }
-        finally { if (!accepted) CompletePending(); }
+        finally
+        {
+            if (!accepted) CompletePending();
+        }
     }
 
     /// <summary>A message on a time port: the component is activated at the current instant, carrying the message (the clock no longer activates it).</summary>
@@ -488,7 +525,7 @@ public sealed class FlowRuntime : IAsyncDisposable
         foreach (var (edge, slot, owned) in deliveries)
         {
             if (edge.To.Port == FlowGraph.TimePort) Trigger(slot, owned);
-            else await EnqueueAsync(slot, owned, ct, _cyclicEdges.Contains(edge.Id));
+            else await EnqueueAsync(slot, owned, ct, _cyclicEdges.Contains(edge.Id), source.Id);
         }
     }
 
@@ -498,22 +535,7 @@ public sealed class FlowRuntime : IAsyncDisposable
         {
             await foreach (var message in slot.Mailbox.Reader.ReadAllAsync(_stop.Token))
             {
-                try
-                {
-                    await slot.Node!.OnMessageAsync(message, _stop.Token);
-                }
-                catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
-                catch (Exception error)
-                {
-                    PublishStatus(new(slot.Definition.Id, "error", error is RouteException route ? route.Code : error is FlowDiagnosticException diagnostic ? diagnostic.Code : "NODE_ERROR"));
-                    if (message.Error is null)
-                    {
-                        try { await RouteErrorAsync(slot.Definition.Id, message, error); }
-                        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
-                        catch (Exception) { PublishStatus(new(slot.Definition.Id, "error", "CATCH_DELIVERY_FAILED")); }
-                    }
-                }
-                finally { CompletePending(); }
+                await HandleMessageAsync(slot, message.Message);
             }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
@@ -521,6 +543,23 @@ public sealed class FlowRuntime : IAsyncDisposable
         {
             while (slot.Mailbox.Reader.TryRead(out _)) CompletePending();
         }
+    }
+
+    private async Task HandleMessageAsync(Slot slot, FlowMessage message)
+    {
+        try { await slot.Node!.OnMessageAsync(message, _stop.Token); }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            PublishStatus(new(slot.Definition.Id, "error", error is RouteException route ? route.Code : error is FlowDiagnosticException diagnostic ? diagnostic.Code : "NODE_ERROR"));
+            if (message.Error is null)
+            {
+                try { await RouteErrorAsync(slot.Definition.Id, message, error); }
+                catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+                catch (Exception) { PublishStatus(new(slot.Definition.Id, "error", "CATCH_DELIVERY_FAILED")); }
+            }
+        }
+        finally { CompletePending(); }
     }
 
     private async ValueTask RouteErrorAsync(string source, FlowMessage message, Exception error)
@@ -575,12 +614,15 @@ public sealed class FlowRuntime : IAsyncDisposable
         finally { _state = (int)FlowSessionState.Stopped; _lifecycle.Release(); }
     }
 
-    private sealed class Slot(NodeDefinition definition, RuntimeContext context)
+    private sealed class Slot(NodeDefinition definition, RuntimeContext context, bool simulated)
     {
         public NodeDefinition Definition { get; } = definition;
         public RuntimeContext Context { get; } = context;
-        public Channel<FlowMessage> Mailbox { get; } = Channel.CreateBounded<FlowMessage>(new BoundedChannelOptions(definition.MailboxCapacity)
-        { FullMode = BoundedChannelFullMode.Wait, SingleReader = false, SingleWriter = false, AllowSynchronousContinuations = false });
+        public Channel<Delivery> Mailbox { get; } = simulated && definition.MailboxPolicy == MailboxPolicy.Block
+            ? Channel.CreateUnbounded<Delivery>(new UnboundedChannelOptions
+                { SingleReader = false, SingleWriter = false, AllowSynchronousContinuations = false })
+            : Channel.CreateBounded<Delivery>(new BoundedChannelOptions(definition.MailboxCapacity)
+                { FullMode = BoundedChannelFullMode.Wait, SingleReader = false, SingleWriter = false, AllowSynchronousContinuations = false });
         public SemaphoreSlim WriterGate { get; } = new(1, 1);
         public INode? Node { get; set; }
         public Task Worker { get; set; } = Task.CompletedTask;

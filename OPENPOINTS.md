@@ -1,5 +1,11 @@
 # Open points
 
+## 2026-11-14 — scheduler rounds prototype, Step A not closed
+
+Chosen sequential round execution to establish deterministic ordering without parallel scheduling complexity. Simulated DrainAsync drives frozen mailbox batches; real workers remain unchanged. No YAML schema changes.
+
+Review fixes implemented: simulated Block queues are unbounded as requested; DropOldest remains bounded. Removed SIMULATED_BACKPRESSURE and reference-keyed ordering metadata; ordering belongs to each queued item. Event chain budgets reset at each DrainAsync entry and no longer share the time-port guard. Added regressions for 1500 independent drains at one instant and 600 injections before draining. Simulated queue memory is intentionally unbounded. Current latches/time triggers remain immediate, not a single queue. Steps B (real scheduler) and C (next due/snapshots) not implemented. No existing tests modified or deleted. Closure verification: Debug and Release each 613 passed, zero failed, one known HTTPS skip; six scheduler tests passed. Browser first failed because run-editor-e2e.ps1 selected obj/Debug/refint/FlowSharp.Web.dll instead of an executable build. Restricted selection to bin/Debug with runtimeconfig.json; unchanged browser assertions then passed 16/16. No tests deleted or weakened. Steps B and C remain unimplemented.
+
 ## Web editor and embedded mode (2026-11-14, branch `web-editor`, not pushed)
 
 Implemented: `FlowSharp.Editor`, `FlowSharp.Web` (Development and Embedded modes), tests and a real-browser check. Chosen without discussion (the user was away), to be reviewed:

@@ -1,5 +1,13 @@
 # FlowSharp — the language
 
+## Scheduler rounds work in progress (2026-11-14)
+
+Step A is implemented and verified on `agent/scheduler-rounds` (613 passed, one known HTTPS skip in Debug and Release; browser e2e 16/16). Simulated event nodes have no background worker: DrainAsync processes frozen mailbox batches, ordered by ordinal target id, ordinal sender id, then sender-local send sequence. Sends are delivered in a later round at the same logical instant; 1000 rounds bound zero-delay propagation. Real-clock workers are unchanged. DrainAsync remains an explicit scheduler entry point at the current instant for compatibility.
+
+State persistence is unchanged: complete runtime snapshots are **not implemented**. Steps B and C are **not implemented**. Step input latches and time-port triggering still use their previous immediate routing path; this is not yet the unified queue model.
+
+Simulated Block mailboxes are unbounded: mailboxCapacity does not limit them, because no background consumer can release capacity while producers wait. DropOldest retains its configured bound and discard accounting. Real-clock mailbox bounds and Block back-pressure remain unchanged. Queued items contain message, sender and sender-local sequence together. The event propagation limit is 1000 rounds per DrainAsync call (one delivery chain), not a cumulative limit per timestamp; independent drains at the same instant get independent budgets. The time-port loop guard has separate bookkeeping. MAX_HOPS remains enforced; CYCLIC_BACKPRESSURE remains available on bounded/cyclic routes but cannot arise from a full simulated Block mailbox. Memory use of simulated Block queues is not bounded.
+
 FlowSharp is a graph programming language: stateful components, named ports, timestamped messages and time as an event. The YAML file and the (future) visual editor are two representations of the same program; the runtime executes the graph. This document records the semantics **as implemented**, the decisions taken, and what is still open. Connector details are in ARCHITECTURE.md.
 
 Status legend: **implemented** (code + tests), **decided** (agreed, not yet built), **open** (to be decided).

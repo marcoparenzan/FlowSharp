@@ -7,6 +7,8 @@
 
 # FlowSharp
 
+Scheduler rounds Step A is implemented on `agent/scheduler-rounds`: simulation only, Debug/Release 613 passed and browser e2e 16/16. Real scheduling and runtime snapshots remain unimplemented; see OPENPOINTS.md.
+
 **Step 5 numeric script components implemented:** YAML `script-step` and the optional production factory support PySharp, MatSharp and QBSharp. Real PID loops agree with native components within 1e-10 and are deterministic under reversed declarations. Debug/Release each pass 510 tests with one known HTTPS skip. Runtime stays interpreter-independent; Host/CLI integration is not included. See LANGUAGE.md for scalar-only, cancellation and workspace-state limits.
 
 A .NET 11 graph programming language and embeddable runtime: stateful components (nodes and edges) with named ports, persisted as YAML, with QBSharp script nodes and MQTT, OPC UA, HTTP and Folder connectors. Schema 2 (named ports, explicit edges) is the current format; schema 1 (`wires`) still runs and `migrate` converts it. The language semantics, decisions and open points are in [LANGUAGE.md](LANGUAGE.md). Time is an event: messages carry a logical instant, time-driven components (built-in `pid`, `first-order`) run on a real or deterministic simulated session clock, can be paused, and can opt in or out of time events per session, flow, include or component. A Blazor editor and PySharp/MatSharp engines are planned. MIT — Copyright (c) 2026 Marco Parenzan.

@@ -1,5 +1,9 @@
 # Roadmap
 
+## Scheduler rounds (2026-11-14)
+
+Step A implemented: deterministic frozen event mailbox rounds for simulation, six new behavioral tests. Simulated Block queues are unbounded by the owner's decision; DropOldest stays bounded. Debug and Release: 613 passed, one known HTTPS skip; browser e2e 16/16. Step B real clock and Step C next due/snapshots not implemented. Existing state persistence is not a runtime snapshot.
+
 ## Web editor and embedded mode (2026-11-14, branch `web-editor`, not pushed)
 
 Implemented: `FlowSharp.Editor`, `FlowSharp.Web` (Development and Embedded modes), tests and a real-browser check. Chosen without discussion (the user was away), to be reviewed:

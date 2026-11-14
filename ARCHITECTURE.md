@@ -1,5 +1,9 @@
 # Architecture — Gate 1 and connectors MQTT, OPC UA, HTTP, Folder
 
+## Simulated scheduler prototype (2026-11-14)
+
+Step A is implemented (Debug/Release 613 passed, one HTTPS skip; browser e2e 16/16): simulated event mailboxes are consumed by a serialized DrainAsync round driver instead of per-slot background workers. Each round freezes all available deliveries before running nodes; deterministic sorting is target/sender/sequence. Real workers are unchanged. Step latching and time-trigger routing remain separate; unified real scheduling and runtime snapshots are not implemented. Simulated Block channels are unbounded; DropOldest and real channels remain bounded. Each queued Delivery owns its ordering metadata. Event rounds use a per-DrainAsync counter independent of time-trigger bookkeeping.
+
 ## Numeric step scripts
 
 The optional `FlowSharp.Scripting.CodeSharp` library references Core, CodeSharp and the PySharp/MatSharp/QBSharp adapter packages. It does not reference Runtime, connectors or JupyterSharp. `ScriptStepNodeFactory.Create` is passed to Runtime's existing node-factory hook; other node types fall through unchanged. Runtime itself still has no interpreter dependency, and freeze/compute/update/send remains in FlowRuntime.
