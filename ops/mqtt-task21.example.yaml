@@ -1,6 +1,4 @@
-# Configuration example only. Loading/validating it does not require a broker.
-# Do not execute it with Host run during task 2.1: later-task MQTT wiring can connect.
-schema: 1
+schema: 2
 name: mqtt-configuration-example
 connections:
   broker:
@@ -16,7 +14,8 @@ connections:
     will:
       topic: flowsharp/status
       encode: json
-      payload: { online: false }
+      payload: {online: false}
       qos: 1
       retain: true
 nodes: []
+...

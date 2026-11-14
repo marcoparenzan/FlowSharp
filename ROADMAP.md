@@ -9,6 +9,7 @@ Implemented: `FlowSharp.Editor`, `FlowSharp.Web` (Development and Embedded modes
 - Editing the YAML tree loses comments on save (a backup of the old file is kept).
 - No authentication. Development is loopback-only; Embedded is open on whatever interface `--urls` gives, read-only by default.
 - `ConnectorOptions` is copied from the console host; `FlowSharp.Host` does not use `FlowSharp.Web`/`FlowSessionManager`. To unify later.
+- Schema 1 is not edited: the editor converts a schema 1 file to schema 2 in memory when it opens (same graph, shown as unsaved; Save writes it with a backup). The engine still reads schema 1 (existing tests and fixtures such as the real demo-plant use it); removing that is a separate decision.
 - Embedded read-only dashboard shows no payloads by default.
 
 Verified: 599 tests pass (1 skipped); editor e2e in headless Edge 14/14 (screenshots viewed); Embedded checked with a real server and Edge screenshot, `/healthz` 200 and `/api/projects` 404.

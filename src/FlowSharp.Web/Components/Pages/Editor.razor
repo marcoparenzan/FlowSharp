@@ -40,13 +40,7 @@ else
             <span class="@(messageIsError ? "error-text" : "muted")">@message</span>
         </div>
 
-        @if (view.Schema == 1)
-        {
-            <div class="banner">This flow uses schema 1 (<code>wires</code>): you can look at it but not edit it.
-                <button type="button" @onclick="MigrateAsync">Migrate to schema 2</button>
-                <span class="muted">(comments in the file are not kept, and a backup of the old file is made when you save)</span></div>
-        }
-        else if (view.Schema == 0)
+        @if (view.Schema == 0)
         {
             <div class="banner">The file has no <code>schema: 2</code> line, so it cannot be edited here.</div>
         }
@@ -179,7 +173,11 @@ else
             savedYaml = doc.Yaml;
             undo.Clear(); redo.Clear();
             selKind = selId = "";
+            // Schema 1 is not edited here: the flow is converted in memory when it opens (same graph), and written only when the user saves.
+            var converted = false;
+            if (doc.Schema == 1) { doc = doc.MigrateToSchema2(); converted = true; }
             await RefreshAsync();
+            if (converted) Say("This file was schema 1: converted to schema 2 in memory (same graph). Save to write it; the previous file is kept as a backup.");
         }
         catch (Exception ex) when (ex is ProjectException or FlowDiagnosticException)
         {
