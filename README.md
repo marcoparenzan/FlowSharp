@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/logo-dark.svg">
+    <img alt="FlowSharp" src="branding/logo.svg" height="72">
+  </picture>
+</p>
+
 # FlowSharp
 
 A .NET 11 headless YAML flow engine with an embedded QBSharp interpreter. Gate 1 provides the loader, core/runtime, script bindings, optional context persistence and common nodes. A Blazor editor is planned. MQTT configuration, shared connection lifecycle, mqtt-out and mqtt-in have been verified with doubles through task 2.4. Real broker behavior and task 2.5 recovery/backpressure closure remain later tasks. MIT — Copyright (c) 2026 Marco Parenzan.
