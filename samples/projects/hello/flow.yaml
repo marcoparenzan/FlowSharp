@@ -1,0 +1,30 @@
+# Sample 1 - hello
+# The smallest useful flow: one message, one script, one place to look at the result.
+#
+#   inject (once)  ->  script (QBSharp)  ->  debug
+#
+# Schema 2: every link is an explicit edge with its own id. A node with a single port may omit the port name.
+schema: 2
+name: hello
+description: One message through a QBSharp script.
+
+nodes:
+  - id: source
+    type: inject
+    once: true                    # sends its payload once, when the flow starts
+    payload: { name: FlowSharp }
+
+  - id: greet
+    type: script
+    language: qbsharp
+    code: |
+      msg.Payload.greeting = "Hello, " & msg.Payload.name & "!"
+      Send(1, msg)                ' script output ports are 1-based
+
+  - id: result
+    type: debug
+    label: greeting
+
+edges:
+  - { id: source-greet, from: source, to: greet }
+  - { id: greet-result, from: greet, to: result }

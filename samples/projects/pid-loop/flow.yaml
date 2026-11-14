@@ -1,0 +1,41 @@
+# Sample 4 - pid-loop
+# Time as an event: a PID controller and a first-order plant in a closed loop, run on a simulated clock.
+#
+#   setpoint --> pid --(command)--> plant --(measure)--> pid     (feedback)
+#                                      \--> scope
+#
+# pid and plant are time-driven components. At every 100 ms instant the runtime freezes their inputs and state, computes both
+# steps from the frozen values, publishes the new states, then sends the outputs. So the order in which they are computed
+# cannot change the result, and an output reaches the other component one instant later (a one-step delay, as in discrete
+# time systems). The simulated clock makes the run deterministic and independent of machine speed.
+#
+#   plant:  y' = (gain * u - y) / tau          (explicit Euler, time constant 1 s)
+#   pid:    command = kp * e + ki * integral(e) + kd * de/dt,   e = setpoint - measure
+schema: 2
+name: pid-loop
+description: Closed-loop PID control of a first-order plant on a simulated clock.
+
+nodes:
+  - { id: setpoint, type: inject, once: true, payload: 1.0 }
+
+  - id: pid
+    type: pid
+    inputs: [setpoint, measure]   # the pid component requires these two input ports
+    periodMs: 100
+    kp: 2
+    ki: 1
+
+  - id: plant
+    type: first-order
+    periodMs: 100
+    tauMs: 1000
+    gain: 1
+    initial: 0
+
+  - { id: scope, type: debug, label: plant output y }
+
+edges:
+  - { id: setpoint-pid, from: setpoint, to: { node: pid, port: setpoint } }
+  - { id: command,      from: pid,      to: plant }
+  - { id: feedback,     from: plant,    to: { node: pid, port: measure } }
+  - { id: observe,      from: plant,    to: scope }

@@ -1,0 +1,33 @@
+# Sample 3 - errors
+# A script fails on bad input; the error is routed to a catch node instead of stopping the flow.
+#
+#   good-input --\
+#                 --> double --> result
+#   bad-input  --/       \
+#                         `--(error)--> catch --> problems
+#
+# Reading a key that is not there is a script error (use Has/Get when a key is optional). The catch node receives the
+# original message with a sanitized error (node id and code); the flow keeps running.
+schema: 2
+name: errors
+description: Failing scripts and the catch node.
+
+nodes:
+  - { id: good-input, type: inject, once: true, payload: { value: 21 } }
+  - { id: bad-input,  type: inject, once: true, payload: { other: 1 } }       # has no "value"
+
+  - id: double
+    type: script
+    code: |
+      msg.Payload.doubled = msg.Payload.value * 2
+      Send(1, msg)
+
+  - { id: result,   type: debug, label: doubled values }
+  - { id: catch-all, type: catch }                                           # scope: all nodes (the default)
+  - { id: problems, type: debug, label: failures }
+
+edges:
+  - { id: good-in,   from: good-input, to: double }
+  - { id: bad-in,    from: bad-input,  to: double }
+  - { id: ok,        from: double,     to: result }
+  - { id: failures,  from: catch-all,  to: problems }

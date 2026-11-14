@@ -1,0 +1,39 @@
+# Sample 2 - ports
+# Named ports and explicit edges: a splitter with two outputs, a merge point with two inputs.
+#
+#   hot-reading  --\                    /--> hot  --> mix.a
+#                    --> split (hot/cold)
+#   cold-reading --/                    \--> cold --> mix.b
+#
+# Each edge connects exactly one node output to one node input. There is no implicit matching: a node with several ports
+# must be addressed as { node: ..., port: ... }.
+schema: 2
+name: ports
+description: Routing by named output ports into named input ports.
+
+nodes:
+  - { id: hot-reading,  type: inject, once: true, payload: { t: 31.5 } }
+  - { id: cold-reading, type: inject, once: true, payload: { t: 4.0 } }
+
+  - id: split
+    type: script
+    outputs: [hot, cold]          # named output ports; in the script, Send(1, ...) is "hot" and Send(2, ...) is "cold"
+    code: |
+      If msg.Payload.t > 20 Then
+          msg.Payload.class = "hot"
+          Send(1, msg)
+      Else
+          msg.Payload.class = "cold"
+          Send(2, msg)
+      End If
+
+  - id: mix
+    type: debug
+    inputs: [a, b]               # named input ports: the runtime tells the node which one a message arrived on
+    label: classified readings
+
+edges:
+  - { id: hot-in,   from: hot-reading,  to: split }
+  - { id: cold-in,  from: cold-reading, to: split }
+  - { id: hot-out,  from: { node: split, port: hot },  to: { node: mix, port: a } }
+  - { id: cold-out, from: { node: split, port: cold }, to: { node: mix, port: b } }
