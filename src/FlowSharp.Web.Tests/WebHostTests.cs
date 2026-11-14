@@ -62,7 +62,9 @@ public sealed class WebHostTests
     {
         await using var factory = Factory(new TestConfig(), WebMode.Development);
         var client = factory.CreateClient();
-        Assert.Contains("--bg", await client.GetStringAsync("/css/app.css"));
+        var css = await client.GetStringAsync("/css/app.css");
+        Assert.Contains("tailwindcss", css);   // the generated Tailwind build, not a stale hand-written file
+        Assert.Contains(".flow-canvas", css);  // the component classes of the editor
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/_framework/blazor.web.js")).StatusCode);
     }
 
