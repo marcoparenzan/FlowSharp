@@ -7,7 +7,12 @@ Status legend: **implemented** (code + tests), **decided** (agreed, not yet buil
 ## 1. Program, definition, execution
 
 - **Implemented.** A program is a `FlowDefinition`: nodes, edges, connections, parameters. It is immutable. `FlowRuntime` executes one definition; each `FlowRuntime` instance is one independent execution (own mailboxes, context stores, workers).
-- **Decided.** Separate a runtime that manages executions from the execution itself (`FlowExecutionSession`), with an explicit lifecycle (create, start, pause/resume, stop, complete, cancel, dispose). Program edits require a new session; no implicit hot update.
+- **Implemented (sessions).** `FlowRuntime` *is* one execution (the session; we kept the class and documented the equivalence instead of renaming it). `FlowSessionManager` creates and tracks independent sessions from a program: each has its own mailboxes, workers, Context stores, clock and schedule, so two sessions of the same `FlowDefinition` share nothing (tested: separate state and separate clocks; pausing one does not touch the other).
+- **Lifecycle** (`FlowRuntime.State`): `Created -> Running <-> Paused -> Stopping -> Stopped`. `Stopped` is final: a stopped session is never restarted, create a new one. A start that fails leaves the session unusable; dispose it. `StopAsync` = dispose, idempotent, cancels in-flight work, disposes nodes, releases resources, and also works while paused.
+- **Starting a host is not starting a flow.** The manager never starts a session by itself; the host decides when (user command, configuration, event, ...). The manager owns shutdown: disposing it stops every session, one failure does not block the others. A session's lifetime therefore depends on the manager, never on whoever observes it (a Blazor page or circuit that goes away does not stop it; tested by detaching the only observer).
+- **Pause = suspend the session clock only.** While paused: no time-driven activation, logical time frozen (simulated: `AdvanceAsync` is refused; real: logical time is the real clock minus the paused time), event-driven nodes keep processing messages (stamped with the frozen time), step inputs keep latching, no state is changed. Pause does not suspend components or the session. Pausing during `AdvanceAsync` takes effect between instants (the current instant always completes).
+- **Resume (real clock)**: no catch-up burst. Scheduled instants are shifted by the paused duration: the first activation after the pause comes one remaining period later, and the `Interval` it sees excludes the pause. **Resume (simulated)**: continues from the same logical instant.
+- Program edits require a new session; there is no implicit hot update. Not implemented yet: a `Completed` state (a flow whose sources are exhausted), snapshot of state, pause/resume of a single component (the time participation policy below).
 - Program definition, execution state (Context, mailboxes) and editor metadata (`ui:` keys, accepted and ignored by the runtime) are kept apart. Graphical position never influences execution order.
 
 ## 2. Nodes, edges, ports — schema 2 (implemented)
@@ -114,7 +119,7 @@ In 20 s of simulated time this loop settles within 2% of the setpoint; the same 
 
 ### Still open
 
-- Time participation policy (inherit/enable/disable per session, subgraph, component) and pause/resume of the session clock.
+- Time participation policy (inherit/enable/disable per session, subgraph, component). Session-level pause/resume of the clock is done (section 1).
 - Scripts as time-driven components (QBSharp, PySharp, MatSharp): the engines need a step entry point with state, inputs and logical time.
 - Edges with time behaviour (delay, buffer).
 - `inject.intervalMs` still uses the machine clock (`Task.Delay`), so it does not follow the simulated clock; `inject.once` now fires during start, before the first instant.

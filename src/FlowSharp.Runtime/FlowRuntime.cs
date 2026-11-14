@@ -21,6 +21,10 @@ public sealed class FlowRuntime : IAsyncDisposable
     private long _scheduleSequence;
     private DateTimeOffset _start, _now;
     private Task _timeLoop = Task.CompletedTask;
+    private volatile int _state;                       // FlowSessionState
+    private TimeSpan _pausedTotal;                     // real clock: physical time spent paused (not part of logical time)
+    private DateTimeOffset _pausedAtPhysical, _pausedAtLogical;
+    private CancellationTokenSource _wake = new();
     private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
     private readonly HashSet<string> _cyclicEdges = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Node, string Port), List<EdgeDefinition>> _routes = new();
@@ -45,9 +49,63 @@ public sealed class FlowRuntime : IAsyncDisposable
         _start = _now = _clock.FixedStart ?? _clock.Provider.GetUtcNow();
     }
 
-    /// <summary>Current logical time: the simulated instant, or the real clock.</summary>
-    public DateTimeOffset Now => _clock.IsSimulated ? _now : _clock.Provider.GetUtcNow();
+    /// <summary>Current logical time: the simulated instant, or the real clock minus the time spent paused (frozen while paused).</summary>
+    public DateTimeOffset Now => _clock.IsSimulated ? _now : State == FlowSessionState.Paused ? _pausedAtLogical : _clock.Provider.GetUtcNow() - _pausedTotal;
     public FlowClock Clock => _clock;
+    public FlowSessionState State => (FlowSessionState)_state;
+
+    /// <summary>
+    /// Suspends the session clock. No time-driven activation happens while paused and logical time does not advance
+    /// (simulated: <see cref="AdvanceAsync"/> is refused; real: time stops and the paused interval is excluded from logical time).
+    /// Event-driven nodes keep processing messages, step inputs keep latching, state is untouched. Does not suspend components or the
+    /// session. Only a running session can be paused.
+    /// </summary>
+    public Task PauseAsync()
+    {
+        lock (_scheduleLock)
+        {
+            if (State != FlowSessionState.Running) throw new InvalidOperationException($"Only a running session can be paused (state: {State}).");
+            _pausedAtPhysical = _clock.Provider.GetUtcNow();
+            _pausedAtLogical = _clock.IsSimulated ? _now : _pausedAtPhysical - _pausedTotal;
+            _state = (int)FlowSessionState.Paused;
+        }
+        Wake();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Resumes a paused clock. Real clock: scheduled instants are not caught up; they are shifted by the paused duration, so the first
+    /// activation after the pause comes one remaining period later and the <see cref="TimeEvent.Interval"/> it sees excludes the pause.
+    /// </summary>
+    public Task ResumeAsync()
+    {
+        lock (_scheduleLock)
+        {
+            if (State != FlowSessionState.Paused) throw new InvalidOperationException($"Only a paused session can be resumed (state: {State}).");
+            if (!_clock.IsSimulated) _pausedTotal += _clock.Provider.GetUtcNow() - _pausedAtPhysical;
+            _state = (int)FlowSessionState.Running;
+        }
+        Wake();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Stops the session (idempotent). Same as disposing it: in-flight work is cancelled, nodes are disposed, resources released.</summary>
+    public ValueTask StopAsync() => DisposeAsync();
+
+    private void Wake() => Interlocked.Exchange(ref _wake, new CancellationTokenSource()).Cancel();
+
+    // Sleeps until the delay elapses (true) or the clock is paused/resumed (false). Cancelled by stop.
+    private async Task<bool> SleepAsync(TimeSpan? delay)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, _wake.Token);
+        try
+        {
+            if (delay is null) await Task.Delay(Timeout.Infinite, linked.Token);
+            else await Task.Delay(delay.Value, _clock.Provider, linked.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (!_stop.IsCancellationRequested) { return false; }
+    }
 
     public long DebugCount => Interlocked.Read(ref _debugCount);
     public long DroppedCount => Interlocked.Read(ref _droppedCount);
@@ -125,6 +183,7 @@ public sealed class FlowRuntime : IAsyncDisposable
             _started = true;
             foreach (var slot in _slots.Values) slot.Worker = WorkAsync(slot);
             foreach (var slot in _slots.Values.OrderBy(s => s.Node!.IsSource)) await slot.Node!.StartAsync(ct);
+            lock (_scheduleLock) _state = (int)FlowSessionState.Running;
             if (!_clock.IsSimulated && _slots.Values.Any(s => s.Step is not null)) _timeLoop = RealTimeLoopAsync();
         }
         finally { _lifecycle.Release(); }
@@ -158,6 +217,7 @@ public sealed class FlowRuntime : IAsyncDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_clock.IsSimulated) throw new InvalidOperationException("AdvanceAsync requires a simulated clock.");
         if (!_started) throw new InvalidOperationException("StartAsync must precede AdvanceAsync.");
+        if (State == FlowSessionState.Paused) throw new InvalidOperationException("The session clock is paused; resume it before advancing.");
         await _advanceGate.WaitAsync(ct);
         try
         {
@@ -165,11 +225,13 @@ public sealed class FlowRuntime : IAsyncDisposable
             var instants = 0;
             while (TryPeekNext(out var next) && next <= until)
             {
+                // A pause requested while advancing takes effect between instants: the current instant always completes.
+                if (State == FlowSessionState.Paused) return instants;
                 await ProcessInstantAsync(next, ct);
                 await DrainAsync(ct);
                 instants++;
             }
-            if (until > _now) _now = until;
+            if (State != FlowSessionState.Paused && until > _now) _now = until;
             return instants;
         }
         finally { _advanceGate.Release(); }
@@ -186,8 +248,10 @@ public sealed class FlowRuntime : IAsyncDisposable
         {
             while (!_stop.IsCancellationRequested && TryPeekNext(out var next))
             {
-                var wait = next - _clock.Provider.GetUtcNow();
-                if (wait > TimeSpan.Zero) await Task.Delay(wait, _clock.Provider, _stop.Token);
+                if (State == FlowSessionState.Paused) { await SleepAsync(null); continue; }    // until resumed or stopped
+                var wait = next - Now;
+                if (wait > TimeSpan.Zero && !await SleepAsync(wait)) continue;                 // woken by pause/resume: re-evaluate
+                if (State == FlowSessionState.Paused) continue;
                 await ProcessInstantAsync(next, _stop.Token);
             }
         }
@@ -402,6 +466,7 @@ public sealed class FlowRuntime : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         // Cancel first, outside the lifecycle gate, to release blocked writers and starts.
+        lock (_scheduleLock) { if (State != FlowSessionState.Stopped) _state = (int)FlowSessionState.Stopping; }
         await _stop.CancelAsync();
         await _lifecycle.WaitAsync();
         try
@@ -420,7 +485,7 @@ public sealed class FlowRuntime : IAsyncDisposable
             await DrainAsync();
             if (failures.Count > 0) throw new AggregateException(failures);
         }
-        finally { _lifecycle.Release(); }
+        finally { _state = (int)FlowSessionState.Stopped; _lifecycle.Release(); }
     }
 
     private sealed class Slot(NodeDefinition definition, RuntimeContext context)

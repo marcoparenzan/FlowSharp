@@ -48,7 +48,11 @@ Implemented: schema 2 (named input/output ports, edges as components with stable
 
 Implemented: logical and physical time on messages, session clock (real or simulated, deterministic `AdvanceAsync`), time-driven `IStepComponent` with explicit JSON state, latched inputs, periodic/one-shot activations and the freeze-compute-update-send instant semantics (order-independent), built-in `pid` and `first-order`, PID closed loop as the demonstration scenario. 10 new tests (closed loop convergence, determinism and declaration-order independence, cross-coupled order independence, intervals/sequence/stamps, one-shot requests, failing step, real clock, configuration errors). Debug and Release full suites: **447 passed, 0 failed, 1 skipped**; time tests repeated 5 times, identical. Semantics: LANGUAGE.md §4.
 
-Next steps of the language engine, in order (time as an event v1 is done; remaining time items are in LANGUAGE.md §4 "Still open"): time as an event (logical instant in the envelope, session clock real/simulated, time input, scheduler v1 with the read-compute-update semantics, after confirmation of LANGUAGE.md §4); execution sessions with explicit lifecycle; time participation policy; PySharp and MatSharp script engines via CodeSharp; fluent .NET API. The editor comes after the engine.
+## Language engine — step 3: sessions (2026-11-14)
+
+Implemented: `FlowSessionState` lifecycle on `FlowRuntime` (the session), pause/resume of the session clock (simulated and real, no catch-up after a real pause), idempotent `StopAsync`, `FlowSessionManager` (create, get, stop, stop-all, owns shutdown), independence between sessions of the same program. 8 new tests, stable over 5 repetitions. Full Debug suite: **455 passed, 1 skipped**. Release: one intermittent failure of an MQTT transport test that does not use `FlowRuntime` (timeout under machine load) in the first full run; not reproduced in 8 isolated runs and 4 full MQTT suite runs (221/221 each); recorded in OPENPOINTS. Semantics: LANGUAGE.md §1.
+
+Next steps of the language engine, in order (time as an event v1 and sessions are done; remaining time items are in LANGUAGE.md §4 "Still open"): time as an event (logical instant in the envelope, session clock real/simulated, time input, scheduler v1 with the read-compute-update semantics, after confirmation of LANGUAGE.md §4); execution sessions with explicit lifecycle; time participation policy; PySharp and MatSharp script engines via CodeSharp; fluent .NET API. The editor comes after the engine.
 
 ## Later work — not accepted as complete
 

@@ -1,9 +1,16 @@
 # Open points
 
+## Language engine step 3: sessions (2026-11-14)
+
+- **Intermittent test failure observed once:** `TransportIntegrationTests.Failed_subscriber_no_ack_disconnects_and_observer_exceptions_are_isolated(protocol: "5")` timed out (5 s) in a full Release run while the machine was loaded (the Debug suite of the same run took 1 m 17 s instead of ~25 s). The test uses only the MQTTnet transport and an in-process broker, never `FlowRuntime`. Not reproduced in 8 isolated runs and 4 full MQTT suite runs. Root cause not investigated; it looks like a timing wait under load, like the OPC UA flake noted above.
+- No `Completed` state; no per-component pause (time participation policy); no state snapshots.
+- The Host still creates a single `FlowRuntime` directly; it does not use `FlowSessionManager` yet (that comes with the hosted service for the Blazor host and the CLI).
+- Pause/resume with the real clock is tested with real timers (tolerances of 50-250 ms on an interval of about 100 ms).
+
 ## Language engine step 2: time (2026-11-14)
 
 - `inject.intervalMs` still uses `Task.Delay` (machine clock): it does not follow a simulated clock. `inject.once` now fires inside StartAsync (before the first instant); existing tests unchanged.
-- No time participation policy, no pause/resume of the clock, no late-message policy beyond stamping on entry.
+- No time participation policy, no late-message policy beyond stamping on entry. (Session-level pause/resume of the clock exists since step 3.)
 - Scripts cannot be time-driven yet (no step entry point in the engines). Only the built-in `pid` and `first-order` are step components.
 - The Host has no simulated mode; `run` uses the real clock. Simulation is available through the library API (`FlowClock.Simulated` + `AdvanceAsync`).
 - Real-clock test asserts only progress (>= 20 activations, rising output), not timing accuracy.
