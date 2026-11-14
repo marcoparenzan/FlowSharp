@@ -1,13 +1,12 @@
 # Roadmap
 
-## Language engine step 5 — foundation only (2026-11-14)
+## Language engine step 5 — numeric periodic scripts implemented (2026-11-14)
 
-Added a CodeSharp-only numeric `IStepComponent` bridge, with owned sessions, frozen-state restoration, output reset, finite-scalar validation and interruption capability. Four contract tests use a language double; a workspace-state mutation is detected by two of them. No adapter/runtime code was copied.
+Implemented script-step YAML with periodMs/state, shared binding validation and an optional production factory for PySharp/MatSharp/QBSharp CodeSharp adapters. Runtime remains interpreter-independent; event scripts and schema 1/2 regressions remain unchanged. State and outputs use finite numeric scalars; declared state is restored every activation, outputs cannot silently replay.
 
-**Current verification:** the required interpreter packages are now in the feed. Real-engine state/output tests and native-equivalent Python/MATLAB/QBSharp PID loops pass (201 samples, absolute tolerance 1e-10, exact repeat/reversed-order equality). Debug and Release each pass 488 tests, with one known HTTPS skip and zero failures; builds have zero warnings/errors. Four contract-double tests plus fifteen real-engine cases are included.
+Full Debug and Release: **510 passed, 0 failed, 1 known HTTPS skip**; builds: 0 warnings/errors. This adds 41 tests above the 469 baseline. Real YAML PID/plant loops compare 201 samples at absolute tolerance 1e-10, with exact repeated/reversed-order equality. Script-specific time inheritance, disabled-input latching/resume, separate manager sessions and real-clock progress/grid are verified. State-restoration mutation evidence remains recorded.
 
-**Remaining acceptance work:** move language-specific scalar conversion from the test harness into production wiring; validate language identifiers; define and validate YAML configuration; add real-clock and time-participation tests for scripts. Hidden workspace persistence is not enforceable through the present CodeSharp contract. Step 5 is not complete; no later language-engine step was started.
-
+Limitations: no matrix/structured values, NextIn from scripts, sandbox or workspace clearing; maxSteps is not enforced by CodeSharp, and PySharp/MatSharp running scripts cannot be interrupted. Host/CLI wiring, fluent API and editor were not started. No full ecosystem gate or package publication. Numeric step scripts are implemented in the embedding library; broader script semantics remain open in LANGUAGE.md.
 
 ## Gate 0 — accepted by the user
 
@@ -65,7 +64,7 @@ Implemented: `FlowSessionState` lifecycle on `FlowRuntime` (the session), pause/
 
 Implemented: `time: inherit|enable|disable` at session, flow, include entry (nearest wins, reaches nested includes), fragment and component; runtime `SetTimeParticipation` per component; skipped activations on the original grid, no catch-up, `TimeEvent.Resumed` and a gap-inclusive `Interval` on re-enable, one-shot components re-armed once; the real-clock loop no longer exits on an empty schedule. 14 new tests, checked with a mutation (policy forced to always-enabled: 6 tests fail). Full Debug suite: **469 passed, 1 skipped**, with one MQTT TLS transport test that timed out once under heavy external CPU load (not reproduced: isolated 6/6, MQTT suite 221/221 twice) — see OPENPOINTS. Semantics: LANGUAGE.md §4 "Time participation".
 
-Next steps of the language engine, in order (time as an event v1, sessions and time participation are done; remaining time items are in LANGUAGE.md §4 "Still open"): time as an event (logical instant in the envelope, session clock real/simulated, time input, scheduler v1 with the read-compute-update semantics, after confirmation of LANGUAGE.md §4); execution sessions with explicit lifecycle; time participation policy; PySharp and MatSharp script engines via CodeSharp; fluent .NET API. The editor comes after the engine.
+Next language-engine steps require separate user authorization: fluent .NET API, Host/FlowSessionManager and simulated CLI mode, Completed state, then the editor. Numeric script steps via the three CodeSharp adapters are implemented above; remaining time/script limits are in LANGUAGE.md.
 
 ## Later work — not accepted as complete
 

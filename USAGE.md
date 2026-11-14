@@ -4,11 +4,39 @@
 
 Prerequisites: Windows with .NET SDK 11, and `QBSharp.Core 0.7.0-net11-preview.1` in `D:\Dev\NuGetLocalFeed`. No global tools, brokers, Node.js or editor are required.
 
-## Step-script foundation (library only)
+## Numeric script steps (embedding library)
 
-The optional `FlowSharp.Scripting.CodeSharp` project targets net11.0 and requires `CodeSharp 0.1.0-net11-preview.1` from the local feed. Construct `ScriptStepComponent(language, definition, period, initialState, scalarReader)` and return it from `FlowRuntime`'s `overrideFactory` for the selected component. The caller owns language registration; the component owns its created language session. Output port names are required variable names; initial-state keys declare numeric state. See LANGUAGE.md for the exact binding rules and limitations.
+Use the optional FlowSharp.Scripting.CodeSharp project, targeting net11.0, with these packages in D:\Dev\NuGetLocalFeed: CodeSharp 0.1.0-net11-preview.1, PySharp.CodeSharp and MatSharp.CodeSharp 0.1.0-net11-preview.1, QBSharp.CodeSharp 0.7.0-net11-preview.2 and their interpreter dependencies. No global installation is required. The Host has not been wired to this factory; use the embedding API below.
 
-There is no supported step-script YAML syntax yet, and Host scripts still use the existing event-driven QBSharp adapter. Real interpreter tests now restore the local adapter packages successfully. `dotnet test src/FlowSharp.Tests/FlowSharp.Tests.csproj --filter FullyQualifiedName~ScriptLoopTests` exercises 20-second Python/MATLAB/QBSharp PID loops against native components, with 1e-10 absolute tolerance and exact repeat/reversed-order equality. Language-specific scalar conversion is currently in the test harness, not production wiring. No packages or global tools were installed for this increment.
+```yaml
+schema: 2
+nodes:
+  - id: accumulator
+    type: script-step
+    language: pysharp
+    inputs: [u]
+    outputs: [out]
+    periodMs: 100
+    state: {total: 0.0}
+    code: |
+      total = total + u * dt
+      out = total
+```
+
+MATLAB code for the same bindings is `total = total + u * dt; out = total;`. QBSharp can use the Python-shaped assignments shown above because total, u, dt and out are already bound; repeated Dim declarations are not required. Missing u reads zero. Only finite numeric scalar values are supported. For meaningful accumulation, inject or connect a numeric input to u.
+
+```csharp
+var scripts = new ScriptStepNodeFactory();
+await using var runtime = new FlowRuntime(definition, eventScriptEngine, loggerFactory,
+    clock: FlowClock.Simulated(DateTimeOffset.UnixEpoch),
+    overrideFactory: scripts.Create);
+await runtime.StartAsync();
+await runtime.AdvanceByAsync(TimeSpan.FromSeconds(1));
+```
+
+The component owns its created language session; it is not shared with notebook kernels. `scripts.Capabilities("pysharp")` and `scripts.Capabilities("matsharp")` do not advertise Cancellation, so timeoutMs cannot stop a running script. maxSteps is not enforced by the bridge. Declared JSON state is authoritative; undeclared persistent workspace state is unsupported. See LANGUAGE.md for all contracts.
+
+Validation: `dotnet test src/FlowSharp.Tests/FlowSharp.Tests.csproj --filter FullyQualifiedName~ScriptLoopTests` tests YAML-loaded native-equivalent PID loops with all three production adapters. Full Debug/Release suites currently each pass 510 tests with one known HTTPS skip. Generated fixtures/reports go to BuildArtifacts; no user configuration is modified.
 
 ## Writing flows: schema 2 and migration
 
@@ -36,7 +64,7 @@ dotnet build src/FlowSharp.slnx -c Release
 dotnet test src/FlowSharp.slnx -c Release --no-build --logger trx --results-directory D:/Dev/BuildArtifacts/FlowSharp/test-results/mqtt-close-release
 ```
 
-The closure commands above run the complete suite without filters, including temporary MQTTnet brokers on real loopback TCP/TLS sockets and the real-interpreter soak. No broker installation is needed. Demo integration reads `<FLOWSHARP_CONFIG or D:\Configurations\FlowSharp>/projects/demo-plant/flow.yaml`; it overrides endpoints/test credentials and mocks the OPC UA sink only in memory, never rewriting the fixture. The user must separately validate their external broker; these tests do not prove other broker implementations or production network compatibility. Current Debug/Release results: 338 passed, 0 failed, 0 skipped each. The local feed and nuget.org are configured in ops/NuGet.Config; no other local source is needed. Build output goes to `D:\Dev\BuildArtifacts\FlowSharp\<project>`. Nothing is published or installed globally by these commands. Test fixtures/reports belong in BuildArtifacts, not the repository.
+The closure commands above run the complete suite without filters, including temporary MQTTnet brokers on real loopback TCP/TLS sockets and the real-interpreter soak. No broker installation is needed. Demo integration reads `<FLOWSHARP_CONFIG or D:\Configurations\FlowSharp>/projects/demo-plant/flow.yaml`; it overrides endpoints/test credentials and mocks the OPC UA sink only in memory, never rewriting the fixture. The user must separately validate their external broker; these tests do not prove other broker implementations or production network compatibility. Current Debug/Release results: 338 passed, 0 failed, 0 skipped each. Only D:\Dev\NuGetLocalFeed is configured in ops/NuGet.Config; no remote source is enabled. Build output goes to `D:\Dev\BuildArtifacts\FlowSharp\<project>`. Nothing is published or installed globally by these commands. Test fixtures/reports belong in BuildArtifacts, not the repository.
 
 ## HTTP and Folder
 

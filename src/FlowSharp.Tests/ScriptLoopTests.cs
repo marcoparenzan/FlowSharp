@@ -15,12 +15,10 @@ namespace FlowSharp.Tests;
 public sealed class ScriptLoopTests
 {
     private static readonly DateTimeOffset Start = DateTimeOffset.UnixEpoch;
-    private static ILanguage Language(string id) => id switch
-    { "python" => new PySharpLanguage(), "matlab" => new MatSharpLanguage(), _ => new QBSharpLanguage() };
 
     private static FlowDefinition Program(string? language, bool reverse)
     {
-        var pid = new NodeDefinition { Id = "pid", Type = language is null ? "pid" : "script-step",
+        var pid = new NodeDefinition { Id = "pid", Type = language is null ? "pid" : "script-step", Language = language switch { "python" => "pysharp", "matlab" => "matsharp", _ => "qbsharp" },
             InputPorts = ["setpoint", "measure"], Settings = new() { ["periodMs"] = 100L, ["kp"] = 2L, ["ki"] = 1L,
                 ["state"] = new JsonObject { ["integral"] = 0.0, ["error"] = 0.0 } },
             Code = language switch
@@ -29,7 +27,7 @@ public sealed class ScriptLoopTests
                 "matlab" => "e = setpoint - measure; integral = integral + e * dt; out = 2 * e + integral; error = e;",
                 _ => "error = setpoint - measure\nintegral = integral + error * dt\nout = 2 * error + integral"
             } };
-        var plant = new NodeDefinition { Id = "plant", Type = language is null ? "first-order" : "script-step", InputPorts = ["u"],
+        var plant = new NodeDefinition { Id = "plant", Type = language is null ? "first-order" : "script-step", InputPorts = ["u"], Language = pid.Language,
             Settings = new() { ["periodMs"] = 100L, ["tauMs"] = 1000L, ["state"] = new JsonObject { ["y"] = 0.0 } },
             Code = language == "matlab" ? "out = y; y = y + dt * (u - y);" : "out = y\ny = y + dt * (u - y)" };
         NodeDefinition[] nodes = [new() { Id = "sp", Type = "inject", Settings = new() { ["once"] = true, ["payload"] = 1.0 } },
@@ -43,20 +41,34 @@ public sealed class ScriptLoopTests
         { Edges = reverse ? edges.Reverse().ToArray() : edges };
     }
 
-    private static double Scalar(object? value) => value switch
+    private static async Task<FlowDefinition> LoadYaml(FlowDefinition definition)
     {
-        Mat { IsScalar: true, Class: not MClass.Char } mat when mat.Im is null || mat.Im.All(v => v == 0) => mat.Re[0],
-        byte or short or int or long or float or double or decimal => Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture),
-        _ => throw new InvalidOperationException("A real numeric scalar is required.")
-    };
+        var yaml = new System.Text.StringBuilder("schema: 2\nname: script-loop\nnodes:\n");
+        foreach (var node in definition.Nodes)
+        {
+            yaml.AppendLine($"  - id: {node.Id}\n    type: {node.Type}\n    inputs: [{string.Join(", ", node.InputNames)}]\n    settings: {node.Settings.ToJsonString()}");
+            if (node.Type == "script-step")
+            {
+                yaml.AppendLine($"    language: {node.Language}\n    code: |");
+                foreach (var line in node.Code!.Split('\n')) yaml.AppendLine("      " + line);
+            }
+        }
+        yaml.AppendLine("edges:");
+        foreach (var edge in definition.Edges)
+            yaml.AppendLine($"  - {{id: {edge.Id}, from: {{node: {edge.From.Node}, port: {edge.From.Port}}}, to: {{node: {edge.To.Node}, port: {edge.To.Port}}}}}");
+        var root = Path.Combine("D:/Dev/BuildArtifacts/FlowSharp/ScriptLoopYaml", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "flows"));
+        Directory.CreateDirectory(Path.Combine(root, "secrets"));
+        await File.WriteAllTextAsync(Path.Combine(root, "flows/flow.yaml"), yaml.ToString());
+        return await new FlowSharp.Flows.FlowLoader(Path.Combine(root, "flows"), Path.Combine(root, "secrets")).LoadAsync("flow.yaml");
+    }
 
     private static async Task<List<(DateTimeOffset? Time, double Value)>> Run(string? language, bool reverse)
     {
         var results = new List<(DateTimeOffset?, double)>();
-        await using var runtime = new FlowRuntime(Program(language, reverse), new QBSharpEngine(), NullLoggerFactory.Instance,
-            clock: FlowClock.Simulated(Start), overrideFactory: context => context.Definition.Type == "script-step"
-                ? new ScriptStepComponent(Language(language!), context.Definition, TimeSpan.FromMilliseconds(100),
-                    (JsonObject)context.Definition.Settings["state"]!, Scalar) : null);
+        var flow = await LoadYaml(Program(language, reverse));
+        await using var runtime = new FlowRuntime(flow, new QBSharpEngine(), NullLoggerFactory.Instance,
+            clock: FlowClock.Simulated(Start), overrideFactory: new ScriptStepNodeFactory().Create);
         var errors = new List<string>();
         runtime.StatusChanged += status => { if (status.State == "error") errors.Add(status.NodeId + ": " + status.Text); };
         runtime.DebugMessage += (_, message) => results.Add((message.LogicalTime, ((JsonPayload)message.Payload).Value!.GetValue<double>()));

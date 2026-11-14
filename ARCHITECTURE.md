@@ -1,9 +1,12 @@
 # Architecture — Gate 1 and connectors MQTT, OPC UA, HTTP, Folder
 
-## Step-script foundation (partial)
+## Numeric step scripts
 
-`FlowSharp.Scripting.CodeSharp` references Core and the CodeSharp contract only. It does not reference Runtime, transport connectors, JupyterSharp or specific interpreters. The existing runtime factory can return its `ScriptStepComponent`, so freeze/compute/update/send stays in FlowRuntime. Each component owns one ILanguageSession, restores its declared JSON state for every activation and gathers validated outputs without callbacks into the host. A supplied scalar reader handles language-specific value types. The boundary is numeric and intentionally limited; YAML registration and production language wiring are pending; the test harness now exercises the actual PySharp, MatSharp and QBSharp CodeSharp packages, including deterministic native-equivalent PID loops. The workspace is not cleared because CodeSharp has no removal/reset API; persistent model state outside declared JSON is unsupported, not sandboxed. Cancellation capability determines whether timeout tokens can interrupt the interpreter.
+The optional `FlowSharp.Scripting.CodeSharp` library references Core, CodeSharp and the PySharp/MatSharp/QBSharp adapter packages. It does not reference Runtime, connectors or JupyterSharp. `ScriptStepNodeFactory.Create` is passed to Runtime's existing node-factory hook; other node types fall through unchanged. Runtime itself still has no interpreter dependency, and freeze/compute/update/send remains in FlowRuntime.
 
+FlowLoader recognizes script-step, flattens state into Settings (state is a setting, not an ignored Structural key), requires periodMs/code/state and validates the shared Core/ScriptStepVariables binding subset. Output declarations are the node's output port names, state declarations are its state-map keys. The factory constructs one owned ILanguageSession per component and converts MATLAB MValue scalars and CLR numbers; non-finite/non-numeric outputs are refused transactionally. Named inputs and declared state are rebound from frozen values on every activation. No host callback is needed.
+
+YAML-loaded native-equivalent loops, state isolation, time participation and real-clock progress are exercised through production wiring. The workspace cannot be cleared through CodeSharp; persistent model state outside declared JSON remains unsupported, not sandboxed. Cancellation flags determine timeout behaviour; maxSteps is not enforceable by the current contract. The CLI/Host is deliberately unchanged.
 
 ## Graph model: nodes, edges, ports (schema 2)
 

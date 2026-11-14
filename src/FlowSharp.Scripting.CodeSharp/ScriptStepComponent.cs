@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using CodeSharp;
 using FlowSharp.Core;
 
@@ -33,10 +32,7 @@ public sealed class ScriptStepComponent : INode, IStepComponent
         Period = period;
         initial = (JsonObject)initialState.DeepClone();
         states = initial.Select(p => p.Key).ToArray();
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dt", "now", "resumed" };
-        foreach (var name in definition.InputNames.Concat(definition.OutputNames).Concat(states))
-            if (!Regex.IsMatch(name, "^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant) || !names.Add(name))
-                throw new ArgumentException("Bindings must be unique identifiers, distinct from dt, now and resumed.");
+        ScriptStepVariables.Validate(definition.InputNames, definition.OutputNames, initial);
         foreach (var name in states) _ = Number(initial[name]);
         session = language.CreateSession(new SessionOptions { Output = TextWriter.Null, Error = TextWriter.Null });
     }

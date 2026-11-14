@@ -19,11 +19,11 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
         "mqtt-in", "mqtt-out", "mqtt", "amqp-in", "amqp-out", "amqp", "opcua-in", "opcua-out", "opcua-read", "opcua-write", "opcua-subscribe", "opcua",
         "opc-ua-in", "opc-ua-out", "opc-read", "opc-write", "opc-subscribe", "eventhub-in", "eventhub-out", "eventhub", "event-hub-in", "event-hub-out",
         "http-in", "http-out", "http-request", "http-response", "websocket-in", "websocket-out", "tcp-in", "tcp-out", "udp-in", "udp-out",
-        "timer", "file-in", "file-out", "pid", "first-order"
+        "timer", "file-in", "file-out", "pid", "first-order", "script-step"
     };
     private static readonly HashSet<string> ConnectionTypes = new(StringComparer.Ordinal)
     { "mqtt", "amqp", "opcua", "opc-ua", "eventhub", "event-hub", "http", "folder", "websocket", "tcp", "udp" };
-    private static readonly string[] NodeKeys = ["id", "type", "name", "label", "valueFrom", "description", "glob", "roots", "settings", "connection", "topic", "decode", "encode", "qos", "retain", "intervalMs", "publishingIntervalMs", "samplingIntervalMs", "queueSize", "discardOldest", "payload", "properties", "nodeId", "objectId", "methodId", "arguments", "dataType", "valueProperty", "attributeId", "method", "url", "path", "headers", "queue", "exchange", "routingKey", "consumerGroup", "eventHub", "partitionId", "mode", "rules", "property", "value", "delayMs", "scope", "active", "repeat", "once", "time", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params", "route", "maxBodyBytes", "timeoutMs", "maxConcurrency", "statusCode", "contentType", "followRedirects", "maxRedirects", "tls", "root", "pathProperty", "maxBytes", "overwrite", "destination", "destinationProperty", "destinationRoot", "recursive", "debounceMs", "stableMs", "pollMs", "rescanMs", "eventCapacity", "periodMs", "tauMs", "kp", "ki", "kd", "gain", "initial"];
+    private static readonly string[] NodeKeys = ["id", "type", "name", "label", "valueFrom", "description", "glob", "roots", "settings", "connection", "topic", "decode", "encode", "qos", "retain", "intervalMs", "publishingIntervalMs", "samplingIntervalMs", "queueSize", "discardOldest", "payload", "properties", "nodeId", "objectId", "methodId", "arguments", "dataType", "valueProperty", "attributeId", "method", "url", "path", "headers", "queue", "exchange", "routingKey", "consumerGroup", "eventHub", "partitionId", "mode", "rules", "property", "value", "delayMs", "scope", "active", "repeat", "once", "time", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params", "route", "maxBodyBytes", "timeoutMs", "maxConcurrency", "statusCode", "contentType", "followRedirects", "maxRedirects", "tls", "root", "pathProperty", "maxBytes", "overwrite", "destination", "destinationProperty", "destinationRoot", "recursive", "debounceMs", "stableMs", "pollMs", "rescanMs", "eventCapacity", "periodMs", "tauMs", "kp", "ki", "kd", "gain", "initial", "state"];
     private static readonly HashSet<string> Structural = new(StringComparer.Ordinal)
     { "id", "type", "settings", "time", "outputs", "inputs", "wires", "code", "language", "limits", "mailbox", "mailboxCapacity", "mailboxPolicy", "ui", "params" };
 
@@ -289,13 +289,14 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
             string? code = null; SourceLocation? codeSource = null;
             if (Field(m, "code") is { } codeNode)
             {
-                if (type != "script" || codeNode is not YamlScalarNode { Value: { } codeText } cs) throw f.Error(codeNode, "SCHEMA", "Code must be a script scalar.");
+                if (type is not ("script" or "script-step") || codeNode is not YamlScalarNode { Value: { } codeText } cs) throw f.Error(codeNode, "SCHEMA", "Code must be a script scalar.");
                 if (cs.Style == ScalarStyle.Folded || (cs.Style != ScalarStyle.Literal && codeText.Contains('\n'))) throw f.Error(codeNode, "SCHEMA", "Multiline scripts require a literal YAML block for accurate diagnostics.");
                 code = codeText; codeSource = CodeLocation(f, cs);
             }
-            if (type == "script" && string.IsNullOrWhiteSpace(code)) throw f.Error(m, "SCHEMA", "Script requires nonempty code.");
+            if (type is "script" or "script-step" && string.IsNullOrWhiteSpace(code)) throw f.Error(m, "SCHEMA", "Script requires nonempty code.");
             var language = Field(m, "language") is { } lang ? String(f, lang) : "qbsharp";
-            if (type != "script" && (Field(m, "language") is not null || Field(m, "limits") is not null)) throw f.Error(m, "SCHEMA", "Script fields require a script node.");
+            if (type is not ("script" or "script-step") && (Field(m, "language") is not null || Field(m, "limits") is not null)) throw f.Error(m, "SCHEMA", "Script fields require a script node.");
+            if (type == "script-step") ValidateStepScript(f, m, settings, language, inputNames ?? FlowGraph.DefaultInputs, outputNames ?? FlowGraph.DefaultOutputs(outputs));
             if (Field(m, "ui") is { } ui) _ = Map(f, ui);
             nodes.Add(new(new NodeDefinition
             {
@@ -427,6 +428,18 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
         }
         Check(map);
         if(Field(map,"settings") is YamlMappingNode nested)Check(nested);
+    }
+
+    private static void ValidateStepScript(YamlFile f, YamlMappingNode map, JsonObject settings, string language,
+        IReadOnlyList<string> inputs, IReadOnlyList<string> outputs)
+    {
+        if (language is not ("pysharp" or "matsharp" or "qbsharp")) throw f.Error(Field(map, "language") ?? map, "SCHEMA", "Step scripts support pysharp, matsharp and qbsharp only.");
+        if (settings["periodMs"] is not JsonValue period || !period.TryGetValue<long>(out var milliseconds) || milliseconds < 1 || milliseconds > int.MaxValue)
+            throw f.Error(map, "SCHEMA", "Step scripts require a positive integer periodMs.");
+        if (settings["state"] is not JsonObject state) throw f.Error(map, "SCHEMA", "Step scripts require a state mapping (empty is allowed).");
+        try { ScriptStepVariables.Validate(inputs, outputs, state); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+        { throw f.Error(map, "SCHEMA", error.Message); }
     }
 
     private static void ValidateSettings(YamlFile f, YamlMappingNode map, JsonObject settings)
