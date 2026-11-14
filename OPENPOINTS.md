@@ -1,5 +1,22 @@
 # Open points
 
+## Step 5 current acceptance status (2026-11-14)
+
+The missing interpreter dependency packages are now present in the local feed. Restore succeeds without downgrade, source changes to language repositories or repacking. Real bindings/state/output tests and native-equivalent PID loops pass for Python, MATLAB and QBSharp, with 201 samples per run within 1e-10 absolute tolerance; repeated and reversed-order runs are exactly equal. Full Debug and Release: 488 passed, 0 failed, 1 known HTTPS skip; builds: 0 warnings/errors. Reports: BuildArtifacts/FlowSharp/test-results/step5-regression-{debug,release}. All runs were logged.
+
+Initial loop fixtures failed because native helpers accept the loader's Int64/Double JSON values, not a manually constructed Int32 value; fixtures were corrected to Int64. QB's undeclared temporary failed, then Dim redeclaration failed on later activations. The QB demonstration now uses the existing declared error state binding. Error-status assertions were corrected to inspect State=error, not State=STEP_ERROR (STEP_ERROR is Text). Numeric tolerances and native expectations were not changed. Failed diagnostic runs remain recorded.
+
+YAML/production language wiring, script-specific real clocks and time participation are still pending. Current real-engine scalar conversion lives in the test harness. No full ecosystem gate, snapshot portability or undeclared-workspace enforcement claim.
+
+### Initial dependency failure (historical)
+
+The actual `PySharp.CodeSharp 0.1.0-net11-preview.1` package requires `PySharp.Interpreter >= 2.6.1-net11-preview.4`, but the local feed restore found only preview.2 as its nearest version. `MatSharp.CodeSharp 0.1.0-net11-preview.1` requires `MatSharp.Interpreter >= 0.1.1-net11-preview.7`, but the feed contained preview.3. Restore failed with NU1102; no downgrade or adapter repack was performed. The new foundation therefore references CodeSharp only and accepts a caller-supplied language and scalar converter. Real-interpreter test drafts were moved to BuildArtifacts/trash/FlowSharp-step5, not treated as passing tests.
+
+The bridge has no YAML registration or Host integration yet. Tests use a double, not real engines. PID equivalence, declaration-order independence, real clocks and time participation need new bridge-specific integration evidence. CodeSharp cannot remove workspace variables; undeclared persistent model state remains prohibited by contract, not enforced. `maxSteps` is not supported. For engines without cancellation, timeouts do not interrupt execution or bound disposal. Existing event scripts are unchanged.
+
+Baseline before integration: Debug 469 passed, 1 known HTTPS skip. A deliberate state-restoration mutation produced 2 failed / 2 passed contract tests, then was restored. No full ecosystem gate was run. The sub-agent could not start because the workspace exceeded its 500 MB copy limit.
+
+
 ## Language engine step 4: time participation (2026-11-14)
 
 - **Second intermittent timeout in a full run under load:** `TransportIntegrationTests.Tls_custom_ca_pfx_client_and_missing_client_rejection(protocol: "3.1.1")` (6 s) in the Debug run, while another process kept the CPU at ~82-87% (FlowSharp.Tests took 2 m 40 s instead of ~25 s). Like the one recorded below, it uses only the MQTTnet transport and never `FlowRuntime`. Isolated it passes 6/6 but takes 4-5 s instead of under 1 s (certificate/TLS setup is CPU-bound), so it sits close to its deadline; the full MQTT suite passed 221/221 twice under the same load. Consistent with a fixed-deadline test starved of CPU; not investigated further. The suite should be run on an idle machine for closure evidence.

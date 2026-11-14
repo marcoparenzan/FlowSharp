@@ -4,6 +4,12 @@
 
 Prerequisites: Windows with .NET SDK 11, and `QBSharp.Core 0.7.0-net11-preview.1` in `D:\Dev\NuGetLocalFeed`. No global tools, brokers, Node.js or editor are required.
 
+## Step-script foundation (library only)
+
+The optional `FlowSharp.Scripting.CodeSharp` project targets net11.0 and requires `CodeSharp 0.1.0-net11-preview.1` from the local feed. Construct `ScriptStepComponent(language, definition, period, initialState, scalarReader)` and return it from `FlowRuntime`'s `overrideFactory` for the selected component. The caller owns language registration; the component owns its created language session. Output port names are required variable names; initial-state keys declare numeric state. See LANGUAGE.md for the exact binding rules and limitations.
+
+There is no supported step-script YAML syntax yet, and Host scripts still use the existing event-driven QBSharp adapter. Real interpreter tests now restore the local adapter packages successfully. `dotnet test src/FlowSharp.Tests/FlowSharp.Tests.csproj --filter FullyQualifiedName~ScriptLoopTests` exercises 20-second Python/MATLAB/QBSharp PID loops against native components, with 1e-10 absolute tolerance and exact repeat/reversed-order equality. Language-specific scalar conversion is currently in the test harness, not production wiring. No packages or global tools were installed for this increment.
+
 ## Writing flows: schema 2 and migration
 
 New flows use `schema: 2`: nodes declare named ports (`inputs: [a, b]`, `outputs: [hot, cold]`) and every link is an explicit edge with its own id (`edges: [{ id: e1, from: src, to: { node: mix, port: a } }]`). See [LANGUAGE.md](LANGUAGE.md) for the rules and a complete example. Schema 1 files with `wires:` keep working.

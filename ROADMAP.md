@@ -1,5 +1,14 @@
 # Roadmap
 
+## Language engine step 5 — foundation only (2026-11-14)
+
+Added a CodeSharp-only numeric `IStepComponent` bridge, with owned sessions, frozen-state restoration, output reset, finite-scalar validation and interruption capability. Four contract tests use a language double; a workspace-state mutation is detected by two of them. No adapter/runtime code was copied.
+
+**Current verification:** the required interpreter packages are now in the feed. Real-engine state/output tests and native-equivalent Python/MATLAB/QBSharp PID loops pass (201 samples, absolute tolerance 1e-10, exact repeat/reversed-order equality). Debug and Release each pass 488 tests, with one known HTTPS skip and zero failures; builds have zero warnings/errors. Four contract-double tests plus fifteen real-engine cases are included.
+
+**Remaining acceptance work:** move language-specific scalar conversion from the test harness into production wiring; validate language identifiers; define and validate YAML configuration; add real-clock and time-participation tests for scripts. Hidden workspace persistence is not enforceable through the present CodeSharp contract. Step 5 is not complete; no later language-engine step was started.
+
+
 ## Gate 0 — accepted by the user
 
 Spike established real QBSharp embedding, parse caching, message-boundary limits/state, JSON/binary binding behavior and first include loading. Original dictionary-index assignment ambiguity was reproduced. The external fixture was subsequently backed up and changed only to use Set(...) in decode-raw.

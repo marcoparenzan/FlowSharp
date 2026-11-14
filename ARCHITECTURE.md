@@ -1,5 +1,10 @@
 # Architecture — Gate 1 and connectors MQTT, OPC UA, HTTP, Folder
 
+## Step-script foundation (partial)
+
+`FlowSharp.Scripting.CodeSharp` references Core and the CodeSharp contract only. It does not reference Runtime, transport connectors, JupyterSharp or specific interpreters. The existing runtime factory can return its `ScriptStepComponent`, so freeze/compute/update/send stays in FlowRuntime. Each component owns one ILanguageSession, restores its declared JSON state for every activation and gathers validated outputs without callbacks into the host. A supplied scalar reader handles language-specific value types. The boundary is numeric and intentionally limited; YAML registration and production language wiring are pending; the test harness now exercises the actual PySharp, MatSharp and QBSharp CodeSharp packages, including deterministic native-equivalent PID loops. The workspace is not cleared because CodeSharp has no removal/reset API; persistent model state outside declared JSON is unsupported, not sandboxed. Cancellation capability determines whether timeout tokens can interrupt the interpreter.
+
+
 ## Graph model: nodes, edges, ports (schema 2)
 
 The language semantics are in LANGUAGE.md; this section is the implementation map. `FlowSharp.Core` defines `NodeDefinition` (with `OutputPorts`/`InputPorts`, defaults `out`/`out1..N` and `in`), `EdgeDefinition` (id, `PortReference` from/to, type, settings, source location) and `FlowDefinition.Edges`. `FlowGraph.Resolve` is the only conversion point: it validates ports and identities and turns schema 1 `Wires` into `forward` edges (`FlowGraph.WireEdgeId`). `FlowLoader` reads schema 1 and 2 (edges namespaced in includes; root schema enforced on included files). `FlowRuntime` builds its routing table, cycle detection and fan-out from the resolved edges only, and stamps `FlowMessage.Port`; non-`forward` edge types fail at start with `EDGE_TYPE`. `FlowMigration` + Host `migrate` rewrite raw YAML from schema 1 to 2 through `FlowWriter`. Edges are routed synchronously at send time; stateful edge plugins (delay, buffer) will need their own worker, which is not built yet.

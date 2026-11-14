@@ -22,5 +22,6 @@
   <Project Path="FlowSharp.Mqtt.Tests/FlowSharp.Mqtt.Tests.csproj" />
   <Project Path="FlowSharp.Runtime/FlowSharp.Runtime.csproj" />
   <Project Path="FlowSharp.Scripting.QBSharp/FlowSharp.Scripting.QBSharp.csproj" />
+  <Project Path="FlowSharp.Scripting.CodeSharp/FlowSharp.Scripting.CodeSharp.csproj" />
   <Project Path="FlowSharp.Tests/FlowSharp.Tests.csproj" />
 </Solution>
