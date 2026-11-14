@@ -230,6 +230,7 @@ else
         {
             doc = FlowDocument.Parse(doc.FilePath, before);   // an edit that failed half-way must not leave half an edit
             Say(ex.Message, error: true);
+            await InvokeAsync(StateHasChanged);
             return false;
         }
         undo.Add(before);
@@ -237,10 +238,14 @@ else
         redo.Clear();
         message = null;
         await RefreshAsync(validate);
+        // The properties panel calls this through a plain delegate, so only the panel would redraw: the canvas and the YAML box
+        // belong to this page and must be redrawn from here.
+        await InvokeAsync(StateHasChanged);
         return true;
     }
 
-    private Task SelectAsync(string kind, string id) { selKind = kind; selId = id; return Task.CompletedTask; }
+    // Any new gesture clears the last message: an old "already connected" must not outlive the next click.
+    private async Task SelectAsync(string kind, string id) { selKind = kind; selId = id; message = null; await InvokeAsync(StateHasChanged); }
     private Task OnSelectAsync((string Kind, string Id) selection) => SelectAsync(selection.Kind, selection.Id);
 
     private async Task OnMoveAsync((string Id, double X, double Y) move) => await ApplyAsync(d => d.MoveNode(move.Id, move.X, move.Y), validate: false);

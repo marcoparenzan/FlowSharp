@@ -40,6 +40,7 @@ export function init(root, dotNet, readOnly) {
     if (e.button !== 0) return;
     const target = e.target instanceof Element ? e.target : null;
     if (!target) return;
+    if (target.closest('.canvas-tools')) return;   // the zoom buttons are the page's, not the canvas': capturing the pointer here would swallow their click
     root.focus({ preventScroll: true });
     const port = target.closest('.port.out');
     if (port && !state.readOnly) {

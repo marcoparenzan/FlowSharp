@@ -6,13 +6,13 @@
         <button type="button" title="Zoom in" @onclick="() => ZoomAsync(1.2)">＋</button>
         <button type="button" title="Zoom out" @onclick="() => ZoomAsync(1 / 1.2)">－</button>
         <button type="button" title="Show the whole flow" @onclick="FitAsync">Fit</button>
-        <button type="button" title="Back to 100%" @onclick="ResetAsync">100%</button>
+        <button type="button" title="Back to 100% and the original position" @onclick="ResetAsync">Reset</button>
         <span class="muted" data-zoom-label>100%</span>
     </div>
     <div class="world" data-world>
         <svg class="edges" width="1" height="1">
             <defs>
-                <marker id="arrow" markerWidth="9" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" /></marker>
+                <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="8" refX="10" refY="4" orient="auto"><polygon points="0 0, 10 4, 0 8" /></marker>
             </defs>
             @foreach (var edge in EdgeShapes())
             {

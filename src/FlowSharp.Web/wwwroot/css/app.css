@@ -56,8 +56,8 @@ path.edge.derived { stroke-dasharray: 2 4; } path.edge.special { stroke: var(--u
 .node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(96,165,250,.35); }
 .node.state-error { border-color: var(--bad); } .node.state-active { border-color: var(--ok); } .node.time-off { opacity: .65; border-style: dashed; }
 .node.include { border-style: dashed; cursor: default; background: #172033; --cat: var(--utility); }
-.node-head { padding: 3px 28px 0 10px; display: flex; flex-direction: column; line-height: 1.2; height: 26px; overflow: hidden; }
-.node-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .node-head small { color: var(--muted); font-size: 10px; }
+.node-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 26px; padding: 0 10px; overflow: hidden; }
+.node-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; } .node-head small { color: var(--muted); font-size: 10px; flex: none; }
 .port { position: absolute; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: var(--bg); border: 2px solid var(--muted); cursor: crosshair; }
 .port.in { left: -7px; } .port.out { right: -7px; } .port:hover, .port.target { border-color: var(--accent); background: var(--accent); }
 .port-label { position: absolute; top: -4px; font-size: 10px; color: var(--muted); pointer-events: none; white-space: nowrap; }
