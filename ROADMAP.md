@@ -66,6 +66,10 @@ Implemented: `time: inherit|enable|disable` at session, flow, include entry (nea
 
 Next language-engine steps require separate user authorization: fluent .NET API, Host/FlowSessionManager and simulated CLI mode, Completed state, then the editor. Numeric script steps via the three CodeSharp adapters are implemented above; remaining time/script limits are in LANGUAGE.md.
 
+## Host and samples (2026-11-14)
+
+The Host registers `ScriptStepNodeFactory`: `validate` creates each `script-step` node (bad language, period, state or bindings are rejected before anything starts) and `run` executes them on the real clock; checked on the `script-loop` sample (48 debug-node messages in about 4 s with a 100 ms period, no errors) and with two rejected configurations. Six runnable samples with a simulated-clock runner are in `samples/`. Still open for the Host: using `FlowSessionManager`, a simulated-clock mode that prints payloads, and `Completed`.
+
 ## Later work — not accepted as complete
 
 1. **To do — HTTPS on Windows:** verify a host-managed certificate (loaded programmatically, e.g. PFX with exportable/persisted key) against Schannel with a real handshake test; also test client-certificate handshake. Replace the skipped test only when it passes.

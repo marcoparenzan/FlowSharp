@@ -6,6 +6,7 @@ using FlowSharp.Connectors.Http;
 using FlowSharp.Connectors.Folder;
 using FlowSharp.Flows;
 using FlowSharp.Runtime;
+using FlowSharp.Scripting.CodeSharp;
 using FlowSharp.Scripting.QBSharp;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -50,6 +51,12 @@ try
     {
         await using var script=await engine.CompileAsync(node,new ValidationContext(node,logs),stop.Token);
     }
+    // Time-driven script nodes (PySharp, MatSharp, QBSharp): creating one checks the language, period, state and bindings before anything starts.
+    var scripts=new ScriptStepNodeFactory();
+    foreach(var node in flow.Nodes.Where(n=>n.Type=="script-step"))
+    {
+        await using var step=scripts.Create(new ValidationContext(node,logs)) ?? throw new InvalidOperationException("script-step factory returned no node.");
+    }
     logger.LogInformation("Validated flow: {Nodes} nodes, {Files} files, {Connections} connection definitions (not opened).",flow.Nodes.Count,flow.Files.Count,flow.Connections.Count);
     // The synthetic demo must not prepare real transport configurations for its mocked nodes.
     var connectorFlow=mode=="demo" ? flow with {Connections=new Dictionary<string,ConnectionDefinition>()} : flow;
@@ -67,7 +74,7 @@ try
         flow=flow with {Nodes=flow.Nodes.Select(n=>n.Type switch {"mqtt-in"=>n with {Type="inject"},"mqtt-out" or "opcua-write"=>n with {Type="debug"},_=>n}).ToArray()};
         logger.LogInformation("Demo mode: MQTT sources and MQTT/OPC UA sinks are explicitly mocked.");
     }
-    await using var runtime=new FlowRuntime(flow,engine,logs,state,overrideFactory:context => mqtt.Create(context) ?? opcua.Create(context) ?? http.Create(context) ?? folder?.Create(context));
+    await using var runtime=new FlowRuntime(flow,engine,logs,state,overrideFactory:context => mqtt.Create(context) ?? opcua.Create(context) ?? http.Create(context) ?? folder?.Create(context) ?? scripts.Create(context));
     long valid=0,bad=0,binary=0;
     runtime.DebugMessage+=(id,message)=>
     {

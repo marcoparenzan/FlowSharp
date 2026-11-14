@@ -11,6 +11,10 @@
 
 A .NET 11 graph programming language and embeddable runtime: stateful components (nodes and edges) with named ports, persisted as YAML, with QBSharp script nodes and MQTT, OPC UA, HTTP and Folder connectors. Schema 2 (named ports, explicit edges) is the current format; schema 1 (`wires`) still runs and `migrate` converts it. The language semantics, decisions and open points are in [LANGUAGE.md](LANGUAGE.md). Time is an event: messages carry a logical instant, time-driven components (built-in `pid`, `first-order`) run on a real or deterministic simulated session clock, can be paused, and can opt in or out of time events per session, flow, include or component. A Blazor editor and PySharp/MatSharp engines are planned. MIT — Copyright (c) 2026 Marco Parenzan.
 
+## Samples
+
+Six small flows that run with no broker, no server and no credentials are in [samples/](samples/README.md): hello, named ports, error handling with `catch`, a PID loop on a simulated clock, time participation, and the same loop with a Python controller and a MATLAB plant. A runner executes them on a simulated clock and prints what the debug nodes receive; the tests keep them working.
+
 ## Install and run
 
 See [USAGE.md](USAGE.md), which starts with installation and prerequisites. From this folder:

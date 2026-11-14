@@ -4,9 +4,13 @@
 
 Prerequisites: Windows with .NET SDK 11, and `QBSharp.Core 0.7.0-net11-preview.1` in `D:\Dev\NuGetLocalFeed`. No global tools, brokers, Node.js or editor are required.
 
+## Samples
+
+[samples/README.md](samples/README.md) explains six runnable flows and how to run them (`dotnet run --project samples/Runner -c Release -- samples/projects/hello/flow.yaml`). The samples folder is laid out like a configuration, so `FLOWSHARP_CONFIG=<repo>\samples` lets the host `validate` them.
+
 ## Numeric script steps (embedding library)
 
-Use the optional FlowSharp.Scripting.CodeSharp project, targeting net11.0, with these packages in D:\Dev\NuGetLocalFeed: CodeSharp 0.1.0-net11-preview.1, PySharp.CodeSharp and MatSharp.CodeSharp 0.1.0-net11-preview.1, QBSharp.CodeSharp 0.7.0-net11-preview.2 and their interpreter dependencies. No global installation is required. The Host has not been wired to this factory; use the embedding API below.
+Use the optional FlowSharp.Scripting.CodeSharp project, targeting net11.0, with these packages in D:\Dev\NuGetLocalFeed: CodeSharp 0.1.0-net11-preview.1, PySharp.CodeSharp and MatSharp.CodeSharp 0.1.0-net11-preview.1, QBSharp.CodeSharp 0.7.0-net11-preview.2 and their interpreter dependencies. No global installation is required. The Host uses this factory: `validate` creates every `script-step` node to check its language, period, state and bindings, and `run` executes them on the real clock. Library users opt in with the embedding API below.
 
 ```yaml
 schema: 2

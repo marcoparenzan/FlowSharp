@@ -123,12 +123,12 @@ $env:FLOWSHARP_CONFIG = "$PWD\samples"
 dotnet run --project src/FlowSharp.Host -c Release -- validate hello/flow.yaml
 ```
 
-`validate` loads the flow, checks the graph and compiles the scripts without opening any connection; it also accepts `script-loop`. `run` uses the real clock and, as designed, does not print payloads. **The host is not wired to `script-step` yet**: `run` on `script-loop` stops with a `NotSupportedException`. Use the runner above, or the embedding API (`ScriptStepNodeFactory`, see USAGE).
+`validate` loads the flow, checks the graph and compiles the scripts without opening any connection; it also accepts `script-loop`. `run` uses the real clock and, as designed, does not print payloads. `script-step` nodes work in the host too: `validate` creates each one to check its language, period, state and bindings (a wrong language or a missing `state` is rejected with file, line and column), and `run` executes them on the real clock. To *see* the values use the runner above.
 
 ## What is not here
 
 - **Connectors** (MQTT, OPC UA, HTTP, Folder) need a broker, a server or configured roots and credentials, so there is no sample that you can run without setting something up. Their configuration is described in [../USAGE.md](../USAGE.md).
-- **Running script-step flows in the host** (`run`): not wired yet; only the runner and the embedding API can run them.
+- **A host mode that prints payloads or runs on the simulated clock**: only the runner does that; the host never logs payloads.
 - No visual editor yet: flows are written as YAML.
 
 To convert a schema 1 flow to schema 2 use the host's `migrate` command (see USAGE).
