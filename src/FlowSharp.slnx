@@ -15,6 +15,7 @@
   <Project Path="FlowSharp.Connectors.Http/FlowSharp.Connectors.Http.csproj" />
   <Project Path="FlowSharp.Connectors.Mqtt/FlowSharp.Connectors.Mqtt.csproj" />
   <Project Path="FlowSharp.Core/FlowSharp.Core.csproj" />
+  <Project Path="FlowSharp.Editor/FlowSharp.Editor.csproj" />
   <Project Path="FlowSharp.Flows/FlowSharp.Flows.csproj" />
   <Project Path="FlowSharp.Folder.Tests/FlowSharp.Folder.Tests.csproj" />
   <Project Path="FlowSharp.Host/FlowSharp.Host.csproj" />

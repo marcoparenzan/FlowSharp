@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Description>Edits a FlowSharp flow document (schema 2 YAML): a UI-independent model for the visual editor.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../FlowSharp.Core/FlowSharp.Core.csproj" />
+    <ProjectReference Include="../FlowSharp.Flows/FlowSharp.Flows.csproj" />
+  </ItemGroup>
+</Project>

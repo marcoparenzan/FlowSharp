@@ -33,6 +33,22 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
     private sealed record PendingNode(NodeDefinition Node, Value? Connection, List<List<Value>> Targets);
     private sealed record PendingEdge(string Id, string FromNode, string? FromPort, string ToNode, string? ToPort, string Type, JsonObject Settings, Value Source, Value FromValue, Value ToValue);
 
+    // Texts that replace files for the duration of one load (an editor validating a document that is not saved yet).
+    private static readonly AsyncLocal<IReadOnlyDictionary<string, string>?> TextOverrides = new();
+
+    /// <summary>
+    /// Loads like <see cref="LoadAsync(string, CancellationToken)"/>, but a file whose full path is a key of <paramref name="textOverrides"/>
+    /// is read from that text instead of from disk. Nothing is written. Lets an editor validate unsaved changes with the real loader.
+    /// </summary>
+    public async Task<FlowDefinition> LoadAsync(string path, IReadOnlyDictionary<string, string> textOverrides, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(textOverrides);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        TextOverrides.Value = new Dictionary<string, string>(textOverrides, comparer);
+        try { return await LoadAsync(path, ct); }
+        finally { TextOverrides.Value = null; }
+    }
+
     public async Task<FlowDefinition> LoadAsync(string path, CancellationToken ct = default)
     {
         var active = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -97,7 +113,7 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
         if (!active.Add(path)) throw new FlowDiagnosticException(from, "CYCLE", "Include cycle.");
         try
         {
-            var f = Parse(path, await ConfinedFiles.ReadAsync(path, from, ct));
+            var f = Parse(path, TextOverrides.Value is { } replaced && replaced.TryGetValue(path, out var replacement) ? replacement : await ConfinedFiles.ReadAsync(path, from, ct));
             Keys(f, f.Root, "schema", "name", "description", "include", "params", "connections", "nodes", "edges", "ui", "time");
             var schemaNode = Field(f.Root, "schema");
             if (depth == 0 && schemaNode is null) throw f.Error(f.Root, "SCHEMA", "Expected schema 1 or 2.");
