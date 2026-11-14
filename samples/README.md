@@ -1,6 +1,6 @@
 # FlowSharp samples
 
-Five small flows that run with no broker, no server and no credentials. Each one is a normal FlowSharp program (schema 2) with comments that explain what it shows; they are also exercised by `src/FlowSharp.Tests/SamplesTests.cs`, so they cannot silently stop working.
+Six small flows that run with no broker, no server and no credentials. Each one is a normal FlowSharp program (schema 2) with comments that explain what it shows; they are also exercised by `src/FlowSharp.Tests/SamplesTests.cs`, so they cannot silently stop working.
 
 | Sample | What it shows |
 |---|---|
@@ -9,6 +9,7 @@ Five small flows that run with no broker, no server and no credentials. Each one
 | [errors](projects/errors/flow.yaml) | A script fails on bad input; the `catch` node receives the message and the flow keeps going. |
 | [pid-loop](projects/pid-loop/flow.yaml) | Time as an event: PID controller and first-order plant in a closed loop on a simulated clock. |
 | [time-participation](projects/time-participation/flow.yaml) | One group included twice, one copy with `time: disable`; re-enabling it at run time. |
+| [script-loop](projects/script-loop/flow.yaml) | The pid-loop with scripts: a Python controller and a MATLAB plant (`script-step`), same numbers as the native components. |
 
 ## Running a sample
 
@@ -96,6 +97,23 @@ t=  1.300 s  b/scope      [in] 0.1
 
 `b` resumes on its original 100 ms grid at 1.1 s. Nothing is replayed for the first second. Because `b/plant` had never been activated, its first activation has no previous activation to measure from (interval zero), so it needs one more instant before the state starts moving: it is a second behind where `a` was at the same age, not caught up.
 
+### script-loop
+
+```
+dotnet run --project samples/Runner -c Release -- samples/projects/script-loop/flow.yaml --seconds 20 --every 20
+```
+
+```
+t=  0.000 s  scope        [in] 0
+t=  2.000 s  scope        [in] 0.8653061770353885
+...
+t= 20.000 s  scope        [in] 0.9998570476816633
+
+201 logical instants; messages seen by debug nodes: scope=201
+```
+
+The controller is a PySharp script and the plant a MatSharp script, in the same loop; the numbers are the ones of `pid-loop` (the tests check all 201 samples to 1e-10). A `script-step` node is time-driven: every `periodMs` the runtime freezes its inputs and declared `state`, binds them as variables (input port names, state names, `dt` and `now` in seconds, `resumed` 0/1), runs the script once, then reads back the declared state and the output ports. Limits: values are finite real scalars (no matrices or strings), activations are periodic, an output that the script does not assign is an error for that step, and PySharp and MatSharp cannot interrupt a script that never ends. See [../USAGE.md](../USAGE.md) and [../LANGUAGE.md](../LANGUAGE.md).
+
 ## Using the real host
 
 The samples are laid out like a FlowSharp configuration (`projects/<name>/flow.yaml`), so the host can validate them with `samples` as the configuration root:
@@ -105,12 +123,12 @@ $env:FLOWSHARP_CONFIG = "$PWD\samples"
 dotnet run --project src/FlowSharp.Host -c Release -- validate hello/flow.yaml
 ```
 
-`validate` loads the flow, checks the graph and compiles the scripts without opening any connection. `run` uses the real clock and, as designed, does not print payloads.
+`validate` loads the flow, checks the graph and compiles the scripts without opening any connection; it also accepts `script-loop`. `run` uses the real clock and, as designed, does not print payloads. **The host is not wired to `script-step` yet**: `run` on `script-loop` stops with a `NotSupportedException`. Use the runner above, or the embedding API (`ScriptStepNodeFactory`, see USAGE).
 
 ## What is not here
 
 - **Connectors** (MQTT, OPC UA, HTTP, Folder) need a broker, a server or configured roots and credentials, so there is no sample that you can run without setting something up. Their configuration is described in [../USAGE.md](../USAGE.md).
-- **Scripts as time-driven components** (PySharp, MatSharp, QBSharp step scripts) are not in `main` yet.
+- **Running script-step flows in the host** (`run`): not wired yet; only the runner and the embedding API can run them.
 - No visual editor yet: flows are written as YAML.
 
 To convert a schema 1 flow to schema 2 use the host's `migrate` command (see USAGE).

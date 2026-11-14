@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using FlowSharp.Core;
 using FlowSharp.Flows;
 using FlowSharp.Runtime;
+using FlowSharp.Scripting.CodeSharp;
 using FlowSharp.Scripting.QBSharp;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -32,7 +33,8 @@ public sealed class SamplesTests
     private static async Task<List<Seen>> Run(string name, double seconds, params (double At, string Node, TimeParticipation Value)[] changes)
     {
         var seen = new ConcurrentBag<Seen>();
-        await using var runtime = new FlowRuntime(await Load(name), new QBSharpEngine(), NullLoggerFactory.Instance, clock: FlowClock.Simulated(Start));
+        await using var runtime = new FlowRuntime(await Load(name), new QBSharpEngine(), NullLoggerFactory.Instance, clock: FlowClock.Simulated(Start),
+            overrideFactory: new ScriptStepNodeFactory().Create);
         runtime.DebugMessage += (node, message) => seen.Add(new(node, message, (message.LogicalTime ?? Start) - Start));
         await runtime.StartAsync();
         foreach (var change in changes.OrderBy(c => c.At))
@@ -60,7 +62,7 @@ public sealed class SamplesTests
 
     [Fact]
     public void The_samples_directory_has_exactly_the_samples_the_README_lists() =>
-        Assert.Equal(["errors", "hello", "pid-loop", "ports", "time-participation"], AllSamples().Select(x => (string)x[0]).ToArray());
+        Assert.Equal(["errors", "hello", "pid-loop", "ports", "script-loop", "time-participation"], AllSamples().Select(x => (string)x[0]).ToArray());
 
     [Fact]
     public async Task Hello_greets()
@@ -101,6 +103,18 @@ public sealed class SamplesTests
         Assert.Equal(0.8653061770353885, Number(first[20]), 9);                            // t = 2 s, quoted in the README
         Assert.InRange(Number(first[^1]), 0.999, 1.0);
         Assert.Equal(first.Select(Number), (await Run("pid-loop", 20)).Select(Number));
+    }
+
+    [Fact]
+    public async Task Script_loop_with_a_python_controller_and_a_matlab_plant_matches_the_native_loop()
+    {
+        var native = await Run("pid-loop", 20);
+        var scripted = await Run("script-loop", 20);
+        Assert.Equal(201, scripted.Count);
+        Assert.Equal(native.Select(s => s.At), scripted.Select(s => s.At));
+        for (var i = 0; i < native.Count; i++)
+            Assert.True(Math.Abs(Number(native[i]) - Number(scripted[i])) <= 1e-10, $"sample {i}: native={Number(native[i]):R} script={Number(scripted[i]):R}");
+        Assert.Equal(scripted.Select(Number), (await Run("script-loop", 20)).Select(Number));   // reproducible
     }
 
     [Fact]

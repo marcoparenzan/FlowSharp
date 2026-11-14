@@ -3,11 +3,12 @@ using System.Globalization;
 using FlowSharp.Core;
 using FlowSharp.Flows;
 using FlowSharp.Runtime;
+using FlowSharp.Scripting.CodeSharp;
 using FlowSharp.Scripting.QBSharp;
 using Microsoft.Extensions.Logging.Abstractions;
 
 // Runs one flow on a simulated clock and prints what its debug nodes receive. Development tool for the samples: it prints message
-// payloads, which the real host deliberately never logs. Connector nodes (MQTT, OPC UA, HTTP, Folder) are not available here.
+// payloads, which the real host deliberately never logs. Connector nodes (MQTT, OPC UA, HTTP, Folder) are not available here; script-step nodes are.
 const string Usage = """
     usage: runner <flow.yaml> [--seconds N] [--every N] [--enable node@seconds] [--disable node@seconds]
 
@@ -44,7 +45,8 @@ try
     var loader = new FlowLoader(Path.GetDirectoryName(file)!, Path.Combine(Path.GetTempPath(), "flowsharp-no-secrets"));
     var flow = await loader.LoadAsync(Path.GetFileName(file));
     var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-    await using var runtime = new FlowRuntime(flow, new QBSharpEngine(), NullLoggerFactory.Instance, clock: FlowClock.Simulated(start));
+    var scripts = new ScriptStepNodeFactory();   // time-driven script nodes (script-step): PySharp, MatSharp, QBSharp
+    await using var runtime = new FlowRuntime(flow, new QBSharpEngine(), NullLoggerFactory.Instance, clock: FlowClock.Simulated(start), overrideFactory: scripts.Create);
 
     var seen = new ConcurrentBag<(TimeSpan At, string Node, string Port, string Text)>();
     var counts = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);

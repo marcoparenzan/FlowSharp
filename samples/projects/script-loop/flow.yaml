@@ -1,0 +1,55 @@
+# Sample 6 - script-loop
+# The same closed loop as pid-loop, but the controller and the plant are *scripts*, in two different languages:
+#
+#   setpoint --> pid (Python / PySharp) --(command)--> plant (MATLAB / MatSharp) --(measure)--> pid
+#                                                           \--> scope
+#
+# type: script-step is a time-driven script component. At every period the runtime freezes the inputs and the declared state,
+# binds them as variables (input port names, the state names, plus dt in seconds, now in seconds and resumed 0/1), runs the
+# script once, then reads back the declared state and the output ports. So the order in which the two scripts run within an instant
+# cannot change the result, exactly as for the built-in pid and first-order components: the numbers equal those of the
+# pid-loop sample (checked to 1e-10 by the tests).
+#
+# What the script may rely on, and the limits:
+#   - the *declared* state is authoritative; a variable that is not declared in `state` does not survive the step
+#     (temporaries such as e below are fine);
+#   - an output port the script does not assign is an error for that step (the previous value is never replayed);
+#   - values are finite real scalars only (no matrices, strings or complex numbers), and activations are periodic;
+#   - PySharp and MatSharp cannot interrupt a running script, so a runaway loop in them is not stopped by a timeout.
+schema: 2
+name: script-loop
+description: Closed-loop PID control with a Python controller and a MATLAB plant.
+
+nodes:
+  - { id: setpoint, type: inject, once: true, payload: 1.0 }
+
+  - id: pid
+    type: script-step
+    language: pysharp
+    inputs: [setpoint, measure]
+    outputs: [out]
+    periodMs: 100
+    state: { integral: 0.0 }
+    code: |
+      e = setpoint - measure
+      integral = integral + e * dt
+      out = 2 * e + integral
+
+  - id: plant
+    type: script-step
+    language: matsharp
+    inputs: [u]
+    outputs: [out]
+    periodMs: 100
+    state: { y: 0.0 }
+    code: |
+      out = y;
+      y = y + dt * (u - y);
+
+  - { id: scope, type: debug, label: plant output y }
+
+edges:
+  - { id: setpoint-pid, from: setpoint, to: { node: pid, port: setpoint } }
+  - { id: command,      from: pid,      to: plant }
+  - { id: feedback,     from: plant,    to: { node: pid, port: measure } }
+  - { id: observe,      from: plant,    to: scope }

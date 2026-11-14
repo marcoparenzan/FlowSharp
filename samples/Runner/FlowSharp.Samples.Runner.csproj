@@ -10,5 +10,6 @@
     <ProjectReference Include="../../src/FlowSharp.Flows/FlowSharp.Flows.csproj" />
     <ProjectReference Include="../../src/FlowSharp.Runtime/FlowSharp.Runtime.csproj" />
     <ProjectReference Include="../../src/FlowSharp.Scripting.QBSharp/FlowSharp.Scripting.QBSharp.csproj" />
+    <ProjectReference Include="../../src/FlowSharp.Scripting.CodeSharp/FlowSharp.Scripting.CodeSharp.csproj" />
   </ItemGroup>
 </Project>
