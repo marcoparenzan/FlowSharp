@@ -1,0 +1,24 @@
+# Sample 5 - time-participation
+# One reusable group (parts/plant.yaml) included twice. Group "a" takes part in time events; group "b" is disabled.
+#
+#   step-input --> a/plant --> a/scope        (runs)
+#              \-> b/plant --> b/scope        (time: disable - silent)
+#
+# time: inherit | enable | disable can be set on the flow, on an include entry, on a fragment and on a single node. The most specific
+# explicit value wins. Disabling suspends only the component's *time activations*: it still receives (and latches) data and
+# its state is untouched. Re-enabling at run time (see the README: --enable b/plant@2) does not replay missed activations:
+# the component resumes on its original 100 ms grid, and its first activation reports the whole gap.
+schema: 2
+name: time-participation
+description: The same group included twice, one with time participation disabled.
+
+include:
+  - { file: parts/plant.yaml, as: a, time: enable }
+  - { file: parts/plant.yaml, as: b, time: disable }
+
+nodes:
+  - { id: step-input, type: inject, once: true, payload: 1.0 }
+
+edges:
+  - { id: to-a, from: step-input, to: a/plant }
+  - { id: to-b, from: step-input, to: b/plant }

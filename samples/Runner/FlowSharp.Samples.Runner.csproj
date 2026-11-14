@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <Description>Runs a FlowSharp flow on a simulated clock and prints what its debug nodes receive. For the samples and for experiments; not a production host.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/FlowSharp.Core/FlowSharp.Core.csproj" />
+    <ProjectReference Include="../../src/FlowSharp.Flows/FlowSharp.Flows.csproj" />
+    <ProjectReference Include="../../src/FlowSharp.Runtime/FlowSharp.Runtime.csproj" />
+    <ProjectReference Include="../../src/FlowSharp.Scripting.QBSharp/FlowSharp.Scripting.QBSharp.csproj" />
+  </ItemGroup>
+</Project>

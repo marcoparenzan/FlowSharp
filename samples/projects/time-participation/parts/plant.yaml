@@ -1,0 +1,8 @@
+# A reusable group: a first-order plant and a scope. Included with a namespace (as: a, as: b), its ids become a/plant,
+# a/scope, a/observe and so on. The fragment itself does not decide whether it takes part in time events: the include entry does.
+schema: 2
+nodes:
+  - { id: plant, type: first-order, periodMs: 100, tauMs: 1000, gain: 1 }
+  - { id: scope, type: debug, label: plant output }
+edges:
+  - { id: observe, from: plant, to: scope }
