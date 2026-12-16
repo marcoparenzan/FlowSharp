@@ -78,7 +78,7 @@ Receipt ACK follows mailbox acceptance, not downstream completion. Block waits f
 
 ## Layout and dependencies
 
-All solution/project/source files are under `src/`; operational NuGet configuration is under `ops/`; documentation is at the repository root. `Directory.Build.props` redirects bin/obj to `D:\Dev\BuildArtifacts\FlowSharp\<project>`, enables nullable/analyzers/warnings-as-errors, and supplies MIT package metadata. All FlowSharp projects target net11.0 only. QBSharp.Core 0.7.0-net11-preview.1 comes from the local feed.
+All solution/project/source files are under `src/`; operational NuGet configuration is under `ops/`; documentation is at the repository root. `Directory.Build.props` redirects bin/obj to `D:\Dev\BuildArtifacts\FlowSharp\<project>`, enables nullable/analyzers/warnings-as-errors, and supplies MIT package metadata. All FlowSharp projects target net11.0 only. QBSharp.Core 0.7.0-net11-preview.3 comes from the local feed.
 
 - **Core:** immutable message envelopes, payload records, flow/node/connection definitions, source locations, context/node/script contracts. Logging contracts use the shared ASP.NET Core framework; there is no Core web application.
 - **Flows:** YamlDotNet representation-model loader, include resolver, interpolation, sanitized diagnostics, safe display and unexpanded YAML writer.

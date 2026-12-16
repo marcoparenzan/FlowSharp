@@ -34,7 +34,7 @@ dotnet run --project src/FlowSharp.Host/FlowSharp.Host.csproj -c Release --no-bu
 
 The demo reads `D:\Configurations\FlowSharp\projects\demo-plant\flow.yaml` and its include, uses explicit placeholder credentials/mocked MQTT/OPC UA nodes, and asserts synthetic JSON/binary delivery. It opens no brokers. Only `demo` has those providers; normal `validate`/`run` fail on unresolved credentials. `FLOWSHARP_CONFIG` overrides the configuration root.
 
-Build outputs, test fixtures, TRX and uniquely named measurement reports are under `D:\Dev\BuildArtifacts\FlowSharp`; source is under src and operational configuration under ops. QBSharp.Core 0.7.0-net11-preview.1 comes from the local feed; FlowSharp is net11-only.
+Build outputs, test fixtures, TRX and uniquely named measurement reports are under `D:\Dev\BuildArtifacts\FlowSharp`; source is under src and operational configuration under ops. QBSharp.Core 0.7.0-net11-preview.3 comes from the local feed; FlowSharp is net11-only.
 
 Use Has/Get/Set for JSON/object keys. See [ARCHITECTURE.md](ARCHITECTURE.md) for complete Payload conversion and include/sub-flow semantics. **YAML comments do not survive writer graph rewrites; every successful flow save creates a prior-byte backup.** Persistence requires explicit opt-in and one owner per state file.
 

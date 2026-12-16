@@ -4,7 +4,7 @@ Development note: simulated event propagation now runs when AdvanceAsync or Drai
 
 ## Installation
 
-Prerequisites: Windows with .NET SDK 11, and `QBSharp.Core 0.7.0-net11-preview.1` in `D:\Dev\NuGetLocalFeed`. No global tools, brokers, Node.js or editor are required.
+Prerequisites: Windows with .NET SDK 11, and `QBSharp.Core 0.7.0-net11-preview.3` in `D:\Dev\NuGetLocalFeed`. No global tools, brokers, Node.js or editor are required.
 
 ## Samples
 
@@ -40,7 +40,7 @@ Browser check of the editor (needs Edge/Chrome, nothing is installed): `dotnet b
 
 ## Numeric script steps (embedding library)
 
-Use the optional FlowSharp.Scripting.CodeSharp project, targeting net11.0, with these packages in D:\Dev\NuGetLocalFeed: CodeSharp 0.1.0-net11-preview.1, PySharp.CodeSharp and MatSharp.CodeSharp 0.1.0-net11-preview.1, QBSharp.CodeSharp 0.7.0-net11-preview.2 and their interpreter dependencies. No global installation is required. The Host uses this factory: `validate` creates every `script-step` node to check its language, period, state and bindings, and `run` executes them on the real clock. Library users opt in with the embedding API below.
+Use the optional FlowSharp.Scripting.CodeSharp project, targeting net11.0, with these packages in D:\Dev\NuGetLocalFeed: CodeSharp 0.1.0-net11-preview.1, PySharp.CodeSharp 0.1.0-net11-preview.2, MatSharp.CodeSharp 0.1.0-net11-preview.3, QBSharp.CodeSharp 0.7.0-net11-preview.3 and their interpreter dependencies. No global installation is required. The Host uses this factory: `validate` creates every `script-step` node to check its language, period, state and bindings, and `run` executes them on the real clock. Library users opt in with the embedding API below.
 
 ```yaml
 schema: 2
