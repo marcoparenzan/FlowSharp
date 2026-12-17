@@ -567,8 +567,10 @@ public sealed class FlowLoader(string flowsRoot, string secretsRoot, Func<string
                 {
                     if (text is "null" or "~" or "") return null;
                     if (bool.TryParse(text, out var b)) return JsonValue.Create(b);
-                    if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var l)) return JsonValue.Create(l);
-                    if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d)) return JsonValue.Create(d);
+                    // Numbers are stored as parsed JSON: a value created from a long or a double answers only GetValue<long>() or
+                    // GetValue<double>(), and connectors read their settings as int, float or uint.
+                    if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var l)) return JsonNode.Parse(l.ToString(CultureInfo.InvariantCulture));
+                    if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d)) return JsonNode.Parse(d.ToString("R", CultureInfo.InvariantCulture));
                 }
                 return JsonValue.Create(text);
             }

@@ -238,3 +238,13 @@ Verified retained-startup ordering: the fake emits a retained packet synchronous
 Final builds of the complete solution in Debug/Release exited 0 with 0 warnings/errors. Final safe-filter suites in each configuration: **270 passed, 0 failed, 0 skipped**, comprising 39 input + 20 matcher + 37 output + 23 lifecycle + 33 configuration + 102 Core/runtime/script + 16 spike. TRX: `D:\Dev\BuildArtifacts\FlowSharp\test-results\task24-debug-offline-final` and `task24-release-offline-final`. Existing input/output combined/backpressure/reconnect/wire test classes were excluded by filter, not counted as passed or skipped. The Core million-message script soak is a regression here, not a measured MQTT soak or network throughput claim.
 
 Remaining: no actual MQTT3/5 subscription grants, QoS acknowledgements, broker retained semantics, transport reconnect, TLS, LWT, real network, noncooperative shutdown or production input soak. Packet metadata is the transport-reported QoS/retain/duplicate, not the source's requested QoS. Source ACKs are not Event Hub-style downstream checkpoints. Content version is 0.2.0-net11-preview.5; no package/commit/push/publish/global installation. Task 2.5 and OPC UA have not started.
+
+## YAML numbers and connector settings (2026-12-17)
+
+Fixed: `FlowLoader` created plain YAML numbers from `long`/`double`, so `GetValue<int>()` in the OPC UA, HTTP and Folder settings readers threw and a numeric setting loaded from a file was rejected. Numbers are now stored as parsed JSON. Test `YamlNumberTests`; full solution in Release and Debug: 0 failed, 1 skipped (Windows HTTPS). No package produced.
+
+Seen while running a flow against a simulator, not fixed:
+
+- In Host `run`, a failing node leaves nothing in the log; a `catch` node is needed to see it. `validate` did not report the connector setting errors that `run` reported.
+- `folder-write` with `overwrite` on the same path, several times a second: one `FOLDER_IO` failure in one of two 90 s runs. Cause not investigated.
+- QBSharp script nodes have no `Chr`, `vbLf`, `CStr`.
