@@ -3,7 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="../FlowSharp.Core/FlowSharp.Core.csproj" />
     <PackageReference Include="CodeSharp" Version="0.1.0-net11-preview.1" />
-    <PackageReference Include="PySharp.CodeSharp" Version="0.1.0-net11-preview.5" />
+    <PackageReference Include="PySharp.CodeSharp" Version="0.1.0-net11-preview.6" />
     <PackageReference Include="MatSharp.CodeSharp" Version="0.1.0-net11-preview.5" />
     <PackageReference Include="QBSharp.CodeSharp" Version="0.7.0-net11-preview.3" />
   </ItemGroup>
